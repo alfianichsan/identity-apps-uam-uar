@@ -35,8 +35,8 @@ const jestDomPlugin = require("eslint-plugin-jest-dom");
 const LINE_PADDING_RULES = [
     1,
     // Add a new line after const, let, var declarations.
-    { blankLine: "always", next: "*", prev: [ "const", "let", "var" ] },
-    { blankLine: "any", next: [ "const", "let", "var" ], prev: [ "const", "let", "var" ] },
+    { blankLine: "always", next: "*", prev: ["const", "let", "var"] },
+    { blankLine: "any", next: ["const", "let", "var"], prev: ["const", "let", "var"] },
     // Add a new line after directive declarations like `use strict` etc.
     { blankLine: "always", next: "*", prev: "directive" },
     { blankLine: "any", next: "directive", prev: "directive" },
@@ -91,7 +91,7 @@ module.exports = [
 
     // ----- Global config for all JS/JSX/TS/TSX files -----
     {
-        files: [ "**/*.{js,jsx,ts,tsx,mjs,cjs}" ],
+        files: ["**/*.{js,jsx,ts,tsx,mjs,cjs}"],
         languageOptions: {
             globals: {
                 ...globals.browser,
@@ -108,35 +108,24 @@ module.exports = [
             }
         },
         plugins: {
-            "import": importPlugin,
+            import: importPlugin,
             "jsx-a11y": jsxA11yPlugin,
-            "tsdoc": tsdocPlugin
+            tsdoc: tsdocPlugin
         },
         rules: {
             // General rules
-            "array-bracket-spacing": [ 1, "always" ],
-            "comma-dangle": [ "warn", "never" ],
+            "array-bracket-spacing": [1, "always"],
+            "comma-dangle": ["warn", "never"],
             "eol-last": "error",
             // Import plugin — import/typescript equivalent rules
             "import/named": "off",
             "import/no-unresolved": "off",
             // Temporarily disabled due runtime incompatibilities in eslint-plugin-import.
             "import/order": "off",
-            indent: [
-                1,
-                4,
-                { SwitchCase: 1 }
-            ],
-            "jsx-quotes": [ "warn", "prefer-double" ],
-            "lines-between-class-members": [
-                1,
-                "always",
-                { exceptAfterSingleLine: true }
-            ],
-            "max-len": [
-                "warn",
-                { code: 120 }
-            ],
+            indent: [1, 4, { SwitchCase: 1 }],
+            "jsx-quotes": ["warn", "prefer-double"],
+            "lines-between-class-members": [1, "always", { exceptAfterSingleLine: true }],
+            "max-len": ["warn", { code: 120 }],
             "no-alert": 1,
             "no-console": "warn",
             "no-debugger": 1,
@@ -155,7 +144,7 @@ module.exports = [
                             name: "lodash-es/chain"
                         },
                         {
-                            importNames: [ "chain" ],
+                            importNames: ["chain"],
                             message: "Avoid using chain since it is non tree-shakable. Try out flow instead.",
                             name: "lodash-es"
                         },
@@ -164,7 +153,7 @@ module.exports = [
                             name: "lodash-es"
                         },
                         {
-                            importNames: [ "Popup" ],
+                            importNames: ["Popup"],
                             message: "Avoid using Popup from Semantic. Import from @wso2is/react-components instead.",
                             name: "semantic-ui-react"
                         },
@@ -195,10 +184,10 @@ module.exports = [
                     varsIgnorePattern: "^_"
                 }
             ],
-            "object-curly-spacing": [ "warn", "always" ],
-            "padding-line-between-statements": [ ...LINE_PADDING_RULES ],
-            "quotes": [ "warn", "double" ],
-            "semi": 1,
+            "object-curly-spacing": ["warn", "always"],
+            "padding-line-between-statements": [...LINE_PADDING_RULES],
+            quotes: ["warn", "double"],
+            semi: 1,
             "sort-imports": [
                 "warn",
                 {
@@ -207,20 +196,16 @@ module.exports = [
                     ignoreMemberSort: false
                 }
             ],
-            "sort-keys": [
-                "warn",
-                "asc",
-                { caseSensitive: true, minKeys: 2, natural: false }
-            ],
+            "sort-keys": ["warn", "asc", { caseSensitive: true, minKeys: 2, natural: false }],
             "tsdoc/syntax": "warn"
         }
     },
 
     // ----- React hook files only -----
     {
-        files: [ "**/*.{jsx,tsx}" ],
+        files: ["**/*.{jsx,tsx}"],
         plugins: {
-            "react": reactPlugin,
+            react: reactPlugin,
             "react-hooks": reactHooksPlugin
         },
         rules: {
@@ -235,7 +220,7 @@ module.exports = [
 
     // ----- TypeScript files -----
     {
-        files: [ "**/*.{ts,tsx}" ],
+        files: ["**/*.{ts,tsx}"],
         languageOptions: {
             parser: tsParser,
             parserOptions: {
@@ -294,14 +279,14 @@ module.exports = [
             "@typescript-eslint/typedef": [
                 "warn",
                 {
-                    "arrayDestructuring": false,
-                    "arrowParameter": true,
-                    "memberVariableDeclaration": true,
-                    "objectDestructuring": false,
-                    "parameter": true,
-                    "propertyDeclaration": true,
-                    "variableDeclaration": true,
-                    "variableDeclarationIgnoreFunction": true
+                    arrayDestructuring: false,
+                    arrowParameter: true,
+                    memberVariableDeclaration: true,
+                    objectDestructuring: false,
+                    parameter: true,
+                    propertyDeclaration: true,
+                    variableDeclaration: true,
+                    variableDeclarationIgnoreFunction: true
                 }
             ],
             // Rules turned off since TypeScript handles them
@@ -328,7 +313,7 @@ module.exports = [
             "no-unsafe-optional-chaining": "off",
             "no-use-before-define": "off",
             "no-with": "off",
-            "padding-line-between-statements": [ ...LINE_PADDING_RULES ],
+            "padding-line-between-statements": [...LINE_PADDING_RULES],
             "valid-typeof": "off"
         },
         settings: {
@@ -338,17 +323,17 @@ module.exports = [
 
     // ----- JSON files: disable rules that don't apply -----
     {
-        files: [ "**/*.json" ],
+        files: ["**/*.json"],
         languageOptions: { parser: jsoncParser },
         rules: {
             "max-len": "off",
-            "semi": "off"
+            semi: "off"
         }
     },
 
     // ----- JS files: disable tsdoc -----
     {
-        files: [ "**/*.js" ],
+        files: ["**/*.js"],
         rules: {
             "tsdoc/syntax": "off"
         }
@@ -369,7 +354,7 @@ module.exports = [
     },
     // i18n module has very long generated lines and loose typing
     {
-        files: [ "modules/i18n/**/*.{ts,tsx}" ],
+        files: ["modules/i18n/**/*.{ts,tsx}"],
         rules: {
             "@typescript-eslint/typedef": "off",
             "max-len": "off",
@@ -379,7 +364,7 @@ module.exports = [
 
     // ----- App-specific: testing plugins (console & myaccount) -----
     {
-        files: [ "apps/console/**/*.{ts,tsx,js,jsx}", "apps/myaccount/**/*.{ts,tsx,js,jsx}" ],
+        files: ["apps/console/**/*.{ts,tsx,js,jsx}", "apps/myaccount/**/*.{ts,tsx,js,jsx}"],
         plugins: {
             "jest-dom": jestDomPlugin,
             "testing-library": testingLibraryPlugin
@@ -396,31 +381,25 @@ module.exports = [
 
     // ----- App JSON files: disable formatting rules -----
     {
-        files: [
-            "apps/console/**/*.json",
-            "apps/myaccount/**/*.json"
-        ],
+        files: ["apps/console/**/*.json", "apps/myaccount/**/*.json"],
         languageOptions: { parser: jsoncParser },
-        plugins: { "jsonc": jsoncPlugin },
+        plugins: { jsonc: jsoncPlugin },
         rules: {
             "max-len": "off",
-            "semi": "off"
+            semi: "off"
         }
     },
 
     // ----- deployment.config.json: enforce key/array sorting -----
     {
-        files: [
-            "apps/console/**/deployment.config.json",
-            "apps/myaccount/**/deployment.config.json"
-        ],
+        files: ["apps/console/**/deployment.config.json", "apps/myaccount/**/deployment.config.json"],
         languageOptions: { parser: jsoncParser },
-        plugins: { "jsonc": jsoncPlugin },
+        plugins: { jsonc: jsoncPlugin },
         rules: {
-            "jsonc/sort-array-values": [ "error", { order: { type: "asc" }, pathPattern: ".*" } ],
+            "jsonc/sort-array-values": ["error", { order: { type: "asc" }, pathPattern: ".*" }],
             "jsonc/sort-keys": "error",
             "max-len": "off",
-            "semi": "off"
+            semi: "off"
         }
     }
 ];

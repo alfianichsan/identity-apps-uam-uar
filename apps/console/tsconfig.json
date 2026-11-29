@@ -3,11 +3,11 @@
     "compilerOptions": {
         "declaration": true,
         "declarationDir": "./dist/types",
-        "lib": [ "ESNext", "DOM", "DOM.Iterable", "ScriptHost" ],
+        "lib": ["ESNext", "DOM", "DOM.Iterable", "ScriptHost"],
         "outDir": "./dist/src",
         "resolveJsonModule": true,
         "skipDefaultLibCheck": true,
-        "types": [ "node", "vite/client", "vitest/globals", "@testing-library/jest-dom" ]
+        "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom"]
     },
     "exclude": [
         "build",

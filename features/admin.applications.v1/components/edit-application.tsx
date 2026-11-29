@@ -69,6 +69,8 @@ import RegistrationFlowBanner from "./banners/registration-flow-banner";
 import { InboundProtocolsMeta } from "./meta/inbound-protocols.meta";
 import MyAccountOverview from "./my-account/my-account-overview";
 import { AccessConfiguration } from "./settings/access-configuration";
+import ApplicationPIC, { PICPermissionPreview } from "./settings/application-pic";
+import { PICPermissionMode, picStorageKey } from "./settings/application-pic-model";
 import { AdvancedSettings } from "./settings/advanced-settings";
 import { AttributeSettings } from "./settings/attribute-management/attribute-settings";
 import { GeneralApplicationSettings } from "./settings/general-application-settings";
@@ -207,6 +209,8 @@ export const EditApplication: FunctionComponent<EditApplicationPropsInterface> =
     const [ inboundProtocolList, setInboundProtocolList ] = useState<string[]>(undefined);
     const [ inboundProtocolConfig, setInboundProtocolConfig ] = useState<any>(undefined);
     const [ isInboundProtocolsRequestLoading, setInboundProtocolsRequestLoading ] = useState<boolean>(false);
+    // Mockup only. Replace this UI selector with verified custom permissions before production.
+    const [ picPermissionMode, setPICPermissionMode ] = useState<PICPermissionMode>("update");
     const [ tabPaneExtensions, setTabPaneExtensions ] = useState<ResourceTabPaneInterface[]>(undefined);
     const [ allowedOrigins, setAllowedOrigins ] = useState([]);
     const [ isAllowedOriginsUpdated, setIsAllowedOriginsUpdated ] = useState<boolean>(false);
@@ -1139,14 +1143,32 @@ export const EditApplication: FunctionComponent<EditApplicationPropsInterface> =
      */
     const getFinalRenderingTabPanes = (): ResourceTabPaneInterface[] => {
         const availableTabs: ResourceTabPaneInterface[] = resolveTabPanes();
+        const tabs: ResourceTabPaneInterface[] = extensionTemplateMetadata?.edit?.tabs
+            && Array.isArray(extensionTemplateMetadata?.edit?.tabs)
+            && extensionTemplateMetadata?.edit?.tabs?.length > 0
+            ? filterTabsBasedOnExtensionTemplateMetadata(availableTabs)
+            : availableTabs;
 
-        if (extensionTemplateMetadata?.edit?.tabs
-                && Array.isArray(extensionTemplateMetadata?.edit?.tabs)
-                && extensionTemplateMetadata?.edit?.tabs?.length > 0) {
-            return filterTabsBasedOnExtensionTemplateMetadata(availableTabs);
+        if (picPermissionMode !== "none" && application?.id) {
+            const storageKey: string = picStorageKey(tenantDomain, application.id, window.location.pathname);
+            return [...tabs, {
+                componentId: "application-pic",
+                "data-tabid": "application-pic",
+                menuItem: "Penanggung Jawab",
+                render: () => (
+                    <ResourceTab.Pane controlledSegmentation>
+                        <ApplicationPIC
+                            key={ storageKey }
+                            storageKey={ storageKey }
+                            applicationId={ application.id }
+                            canView={ picPermissionMode !== "none" }
+                            canUpdate={ picPermissionMode === "update" && !readOnly }
+                        />
+                    </ResourceTab.Pane>
+                )
+            }];
         }
-
-        return availableTabs;
+        return tabs;
     };
 
     /**

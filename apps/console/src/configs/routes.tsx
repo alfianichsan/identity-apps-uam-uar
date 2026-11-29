@@ -35,32 +35,24 @@ import {
     WebhookIcon
 } from "@oxygen-ui/react-icons";
 import { FeatureAccessConfigInterface } from "@wso2is/access-control";
-import {
-    ReactComponent as ProfileAttributesIcon
-} from "@wso2is/admin.cds.v1/assets/images/icons/cds-profile-attributes.svg";
+import { ReactComponent as ProfileAttributesIcon } from "@wso2is/admin.cds.v1/assets/images/icons/cds-profile-attributes.svg";
 import { ReactComponent as ProfilesIcon } from "@wso2is/admin.cds.v1/assets/images/icons/cds-profiles.svg";
 import { ReactComponent as CustomerDataIcon } from "@wso2is/admin.cds.v1/assets/images/icons/customer-data.svg";
-import {
-    ReactComponent as UnificationRuleIcon
-} from "@wso2is/admin.cds.v1/assets/images/icons/unification-rules.svg";
+import { ReactComponent as UnificationRuleIcon } from "@wso2is/admin.cds.v1/assets/images/icons/unification-rules.svg";
 import { isCDSUnifiedProfileViewEnabled } from "@wso2is/admin.cds.v1/utils/ui-mode-utils";
 import { getSidePanelIcons } from "@wso2is/admin.core.v1/configs/ui";
 import { AppConstants } from "@wso2is/admin.core.v1/constants/app-constants";
 import { commonConfig } from "@wso2is/admin.extensions.v1";
 import FeatureFlagConstants from "@wso2is/admin.feature-gate.v1/constants/feature-flag-constants";
 import FeatureGateConstants from "@wso2is/admin.feature-gate.v1/constants/feature-gate-constants";
-import {
-    ServerConfigurationsConstants
-} from "@wso2is/admin.server-configurations.v1/constants/server-configurations-constants";
+import { ServerConfigurationsConstants } from "@wso2is/admin.server-configurations.v1/constants/server-configurations-constants";
 import { LegacyModeInterface, RouteInterface } from "@wso2is/core/models";
 import compact from "lodash-es/compact";
 import keyBy from "lodash-es/keyBy";
 import merge from "lodash-es/merge";
 import values from "lodash-es/values";
 import React, { FunctionComponent, lazy } from "react";
-import {
-    ReactComponent as CLISettingsIcon
-} from "@wso2is/admin.cli-settings.v1/assets/images/icons/cli-settings-icon.svg";
+import { ReactComponent as CLISettingsIcon } from "@wso2is/admin.cli-settings.v1/assets/images/icons/cli-settings-icon.svg";
 import AppLayout from "../layouts/app-layout";
 import AuthLayout from "../layouts/auth-layout";
 import DashboardLayout from "../layouts/dashboard-layout";
@@ -90,24 +82,21 @@ import FullScreenLayout from "../layouts/full-screen-layout";
 export const getAppViewRoutes = (): RouteInterface[] => {
     const legacyMode: LegacyModeInterface = window["AppUtils"]?.getConfig()?.ui?.legacyMode;
 
-    const isPushProviderFeatureEnabled: boolean =
-        window["AppUtils"]?.getConfig()?.ui?.features?.pushProviders?.enabled;
-    const isMcpServersFeatureEnabled: boolean =
-        window["AppUtils"]?.getConfig()?.ui?.features?.mcpServers?.enabled;
+    const isPushProviderFeatureEnabled: boolean = window["AppUtils"]?.getConfig()?.ui?.features?.pushProviders?.enabled;
+    const isMcpServersFeatureEnabled: boolean = window["AppUtils"]?.getConfig()?.ui?.features?.mcpServers?.enabled;
     // The CLI tool is only available when the feature is enabled and its application is
     // configured (application name and client ID) via the `cliSettings` feature properties.
-    const cliSettingsFeatureConfig: FeatureAccessConfigInterface =
-        window["AppUtils"]?.getConfig()?.ui?.features?.cliSettings;
+    const cliSettingsFeatureConfig: FeatureAccessConfigInterface = window["AppUtils"]?.getConfig()?.ui?.features
+        ?.cliSettings;
     const isCLISettingsConfigurable: boolean =
-        !!cliSettingsFeatureConfig?.enabled
-        && !!cliSettingsFeatureConfig?.properties?.applicationName
-        && !!cliSettingsFeatureConfig?.properties?.clientId;
+        !!cliSettingsFeatureConfig?.enabled &&
+        !!cliSettingsFeatureConfig?.properties?.applicationName &&
+        !!cliSettingsFeatureConfig?.properties?.clientId;
 
     const isPresentationDefinitionsEnabled: boolean =
         window["AppUtils"]?.getConfig()?.ui?.features?.presentationDefinitions?.enabled === true;
 
-    const isInsightsFeatureEnabled: boolean =
-        window["AppUtils"]?.getConfig()?.ui?.features?.insights?.enabled === true;
+    const isInsightsFeatureEnabled: boolean = window["AppUtils"]?.getConfig()?.ui?.features?.insights?.enabled === true;
     const isAnalyticsFeatureEnabled: boolean =
         window["AppUtils"]?.getConfig()?.ui?.features?.analytics?.enabled === true;
     const isAnalyticsSettingsEnabled: boolean =
@@ -117,6 +106,46 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         isAnalyticsFeatureEnabled && isAnalyticsSettingsEnabled && !isInsightsFeatureEnabled;
 
     const defaultRoutes: RouteInterface[] = [
+        {
+            category: "extensions:manage.sidePanel.categories.userManagement",
+            component: lazy(() => import("../pages/executive-summary")),
+            exact: true,
+            icon: { icon: getSidePanelIcons().applications },
+            id: "executive-summary-mockup",
+            name: "Executive Summary",
+            order: 28,
+            path: `${AppConstants.getAdminViewBasePath()}/executive-summary`,
+            protected: true,
+            showOnSidePanel: true
+        },
+        {
+            category: "extensions:manage.sidePanel.categories.userManagement",
+            component: lazy(() => import("../pages/uar")),
+            exact: true,
+            icon: {
+                icon: getSidePanelIcons().applications
+            },
+            id: "uar-mockup",
+            name: "User Access Review",
+            order: 27,
+            path: `${AppConstants.getAdminViewBasePath()}/uar`,
+            protected: true,
+            showOnSidePanel: true
+        },
+        {
+            category: "extensions:manage.sidePanel.categories.userManagement",
+            component: lazy(() => import("../pages/uam")),
+            exact: true,
+            icon: {
+                icon: getSidePanelIcons().applications
+            },
+            id: "uam-mockup",
+            name: "User Access Management",
+            order: 28,
+            path: `${AppConstants.getAdminViewBasePath()}/uam`,
+            protected: true,
+            showOnSidePanel: true
+        },
         {
             category: "extensions:manage.sidePanel.categories.userManagement",
             children: [
@@ -186,9 +215,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "console:develop.features.sidePanel.categories.application",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.api-resources.v2/pages/api-resource-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.api-resources.v2/pages/api-resource-edit")),
                     exact: true,
                     id: "apiResources-edit",
                     name: "extensions:develop.sidePanel.apiResources",
@@ -197,9 +224,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.api-resources.v2/pages/api-resources-internal-list")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.api-resources.v2/pages/api-resources-internal-list")),
                     exact: true,
                     id: "apiResources-list",
                     name: "extensions:develop.sidePanel.apiResources",
@@ -208,9 +233,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import("@wso2is/admin.api-resources.v2/pages/api-resources")
-            ),
+            component: lazy(() => import("@wso2is/admin.api-resources.v2/pages/api-resources")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().apiResources
@@ -225,8 +248,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         {
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.verifiable-credentials.v1/pages/vc-template-edit")),
+                    component: lazy(() => import("@wso2is/admin.verifiable-credentials.v1/pages/vc-template-edit")),
                     exact: true,
                     id: "editVCTemplate",
                     name: "Edit Credential Template",
@@ -235,8 +257,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import("@wso2is/admin.verifiable-credentials.v1/pages/verifiable-credentials")),
+            component: lazy(() => import("@wso2is/admin.verifiable-credentials.v1/pages/verifiable-credentials")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.VERIFIABLE_CREDENTIALS,
             icon: {
@@ -253,9 +274,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             children: [
                 {
                     component: lazy(() =>
-                        import(
-                            "@wso2is/admin.presentation-definitions.v1/pages/presentation-definition-edit"
-                        )),
+                        import("@wso2is/admin.presentation-definitions.v1/pages/presentation-definition-edit")
+                    ),
                     exact: true,
                     id: "editVPDefinition",
                     name: "Edit Presentation Definition",
@@ -265,7 +285,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                 },
                 {
                     component: lazy(() =>
-                        import("@wso2is/admin.presentation-definitions.v1/pages/openid4vp-configuration")),
+                        import("@wso2is/admin.presentation-definitions.v1/pages/openid4vp-configuration")
+                    ),
                     exact: true,
                     id: "verifiablePresentationSettings",
                     name: "Verifier Settings",
@@ -274,8 +295,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import("@wso2is/admin.presentation-definitions.v1/pages/presentation-definitions")),
+            component: lazy(() => import("@wso2is/admin.presentation-definitions.v1/pages/presentation-definitions")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.PRESENTATION_DEFINITIONS,
             icon: {
@@ -289,8 +309,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             showOnSidePanel: true
         },
         {
-            component: lazy(() =>
-                import("@wso2is/admin.home.v1/pages/home-page")),
+            component: lazy(() => import("@wso2is/admin.home.v1/pages/home-page")),
             exact: false,
             icon: {
                 icon: getSidePanelIcons().home
@@ -305,8 +324,11 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         {
             children: [
                 {
-                    component: lazy(() => import(
-                        "@wso2is/admin.password-recovery-flow-builder.v1/pages/password-recovery-flow-builder-page")),
+                    component: lazy(() =>
+                        import(
+                            "@wso2is/admin.password-recovery-flow-builder.v1/pages/password-recovery-flow-builder-page"
+                        )
+                    ),
                     exact: true,
                     id: "passwordRecoveryFlowBuilder",
                     name: "Password Recovery Flow Builder",
@@ -315,8 +337,9 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() => import(
-                        "@wso2is/admin.ask-password-flow-builder.v1/pages/ask-password-flow-builder-page")),
+                    component: lazy(() =>
+                        import("@wso2is/admin.ask-password-flow-builder.v1/pages/ask-password-flow-builder-page")
+                    ),
                     exact: true,
                     id: "askPasswordFlowBuilder",
                     name: "Ask Password Flow Builder",
@@ -341,8 +364,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         {
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.session-management.v1/pages/session-management")),
+                    component: lazy(() => import("@wso2is/admin.session-management.v1/pages/session-management")),
                     exact: true,
                     id: "sessionManagement",
                     name: "sessionManagement:title",
@@ -351,8 +373,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.saml2-configuration.v1/pages/saml2-configuration")),
+                    component: lazy(() => import("@wso2is/admin.saml2-configuration.v1/pages/saml2-configuration")),
                     exact: true,
                     id: "saml2Configuration",
                     name: "saml2Config:title",
@@ -361,8 +382,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.wsfed-configuration.v1/pages/wsfed-configuration")),
+                    component: lazy(() => import("@wso2is/admin.wsfed-configuration.v1/pages/wsfed-configuration")),
                     exact: true,
                     id: "wsFedConfiguration",
                     name: "wsFederationConfig:title",
@@ -380,8 +400,9 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() => import(
-                        "@wso2is/admin.issuer-usage-scope.v1/pages/issuer-usage-scope-configuration")),
+                    component: lazy(() =>
+                        import("@wso2is/admin.issuer-usage-scope.v1/pages/issuer-usage-scope-configuration")
+                    ),
                     exact: true,
                     id: "issuerUsageScopeConfiguration",
                     name: "pages:issuerUsageScope.title",
@@ -390,8 +411,9 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() => import(
-                        "@wso2is/admin.fapi-security-policy.v1/pages/fapi-security-policy-configuration")),
+                    component: lazy(() =>
+                        import("@wso2is/admin.fapi-security-policy.v1/pages/fapi-security-policy-configuration")
+                    ),
                     exact: true,
                     id: "fapiSecurityPolicyConfiguration",
                     name: "pages:fapiSecurityPolicy.title",
@@ -400,11 +422,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -413,19 +431,13 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     name: "Multi Attribute Login",
                     path: AppConstants.getPaths()
                         .get("GOVERNANCE_CONNECTOR_EDIT")
-                        .replace(":categoryId",
-                            ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CATEGORY_ID)
-                        .replace(":connectorId",
-                            ServerConfigurationsConstants.MULTI_ATTRIBUTE_LOGIN_CONNECTOR_ID),
+                        .replace(":categoryId", ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CATEGORY_ID)
+                        .replace(":connectorId", ServerConfigurationsConstants.MULTI_ATTRIBUTE_LOGIN_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -434,10 +446,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     name: "Admin Forced Password Reset",
                     path: AppConstants.getPaths()
                         .get("GOVERNANCE_CONNECTOR_EDIT")
-                        .replace(":categoryId",
-                            ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CATEGORY_ID)
-                        .replace(":connectorId",
-                            ServerConfigurationsConstants.ADMIN_FORCED_PASSWORD_RESET),
+                        .replace(":categoryId", ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CATEGORY_ID)
+                        .replace(":connectorId", ServerConfigurationsConstants.ADMIN_FORCED_PASSWORD_RESET),
                     protected: true,
                     showOnSidePanel: false
                 },
@@ -480,9 +490,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.server-configurations.v1/pages/account-disable-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/account-disable-page")),
                     exact: true,
                     id: "accountDisable",
                     path: AppConstants.getPaths().get("ACCOUNT_DISABLE"),
@@ -490,11 +498,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-listing-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-listing-page")),
             exact: false,
             icon: {
                 icon: <ArrowRightToBracketPencilIcon />
@@ -563,8 +567,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "console:develop.features.sidePanel.categories.userManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.agents.v1/pages/edit-agent")),
+                    component: lazy(() => import("@wso2is/admin.agents.v1/pages/edit-agent")),
                     exact: true,
                     id: "editAgent",
                     name: "Edit Agent",
@@ -619,9 +622,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.userManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.groups.v1/pages/group-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.groups.v1/pages/group-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -694,8 +695,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.consents.v1/pages/preference-management-new")),
+                    component: lazy(() => import("@wso2is/admin.consents.v1/pages/preference-management-new")),
                     exact: true,
                     id: "preference-management-new",
                     name: "consents:sidePanel.preferenceManagementNew",
@@ -704,8 +704,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.consents.v1/pages/preference-management-edit")),
+                    component: lazy(() => import("@wso2is/admin.consents.v1/pages/preference-management-edit")),
                     exact: true,
                     id: "preference-management-edit",
                     name: "consents:sidePanel.preferenceManagementEdit",
@@ -728,9 +727,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "console:develop.features.sidePanel.categories.application",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.connections.v1/pages/connection-templates")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.connections.v1/pages/connection-templates")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -742,9 +739,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.connections.v1/pages/connection-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.connections.v1/pages/connection-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -756,9 +751,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.connections.v1/pages/authenticator-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.connections.v1/pages/authenticator-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -783,9 +776,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             showOnSidePanel: true
         },
         {
-            component: lazy(() =>
-                import("@wso2is/admin.flow-extensions.v1/pages/flow-extension-edit-page")
-            ),
+            component: lazy(() => import("@wso2is/admin.flow-extensions.v1/pages/flow-extension-edit-page")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().childIcon
@@ -798,8 +789,10 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "console:develop.features.sidePanel.categories.application",
-            component: lazy(() => import(
-                "@wso2is/admin.identity-verification-providers.v1/pages/identity-verification-provider-edit-page")
+            component: lazy(() =>
+                import(
+                    "@wso2is/admin.identity-verification-providers.v1/pages/identity-verification-provider-edit-page"
+                )
             ),
             exact: true,
             icon: { icon: getSidePanelIcons().identityVerificationProviders },
@@ -918,9 +911,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         {
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.organizations.v1/pages/organization-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.organizations.v1/pages/organization-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().organization
@@ -949,7 +940,9 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                 {
                     component: lazy(() => {
                         // eslint-disable-next-line max-len
-                        return import("@wso2is/admin.organization-discovery.v1/pages/assign-organization-discovery-domains-page");
+                        return import(
+                            "@wso2is/admin.organization-discovery.v1/pages/assign-organization-discovery-domains-page"
+                        );
                     }),
                     exact: true,
                     icon: {
@@ -964,7 +957,9 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                 {
                     component: lazy(() => {
                         // eslint-disable-next-line max-len
-                        return import("@wso2is/admin.organization-discovery.v1/pages/edit-organization-discovery-domains-page");
+                        return import(
+                            "@wso2is/admin.organization-discovery.v1/pages/edit-organization-discovery-domains-page"
+                        );
                     }),
                     exact: true,
                     icon: {
@@ -1001,29 +996,25 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             id: "branding",
             name: "extensions:develop.sidePanel.stylesAndText",
             order: 13,
-            path: `${ AppConstants.getDeveloperViewBasePath() }/branding`,
+            path: `${AppConstants.getDeveloperViewBasePath()}/branding`,
             protected: true,
             showOnSidePanel: true
         },
         {
             category: "extensions:develop.sidePanel.categories.branding",
-            component: lazy(() =>
-                import("@wso2is/admin.email-management.v1/pages/email-customization")
-            ),
+            component: lazy(() => import("@wso2is/admin.email-management.v1/pages/email-customization")),
             exact: true,
             icon: { icon: <EnvelopeIcon fill="black" className="icon" /> },
             id: "emailTemplates",
             name: "Email Templates",
             order: 14,
-            path: `${ AppConstants.getDeveloperViewBasePath() }/email-management`,
+            path: `${AppConstants.getDeveloperViewBasePath()}/email-management`,
             protected: true,
             showOnSidePanel: true
         },
         {
             category: "extensions:develop.sidePanel.categories.branding",
-            component: lazy(() =>
-                import("@wso2is/admin.sms-templates.v1/pages/sms-customization")
-            ),
+            component: lazy(() => import("@wso2is/admin.sms-templates.v1/pages/sms-customization")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.SMS_TEMPLATES,
             icon: {
@@ -1038,13 +1029,11 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "extensions:develop.sidePanel.categories.branding",
-            component: lazy(() =>
-                import("@wso2is/admin.email-and-sms.v1/pages/email-and-sms")
-            ),
+            component: lazy(() => import("@wso2is/admin.email-and-sms.v1/pages/email-and-sms")),
             exact: true,
             icon: { icon: <EnvelopeGearIcon fill="black" className="icon" /> },
             id: "notificationChannels",
-            name:  isPushProviderFeatureEnabled ? "Notification Channels" : "Email & SMS",
+            name: isPushProviderFeatureEnabled ? "Notification Channels" : "Email & SMS",
             order: 16,
             path: isPushProviderFeatureEnabled
                 ? AppConstants.getPaths().get("NOTIFICATION_CHANNELS")
@@ -1054,9 +1043,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "extensions:develop.sidePanel.categories.branding",
-            component: lazy(() =>
-                import("@wso2is/admin.email-providers.v1/pages/email-providers")
-            ),
+            component: lazy(() => import("@wso2is/admin.email-providers.v1/pages/email-providers")),
             exact: true,
             icon: {
                 icon: <EnvelopeGearIcon fill="black" className="icon" />
@@ -1070,9 +1057,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "extensions:develop.sidePanel.categories.smsProvider",
-            component: lazy(() =>
-                import("@wso2is/admin.sms-providers.v1/pages/sms-providers")
-            ),
+            component: lazy(() => import("@wso2is/admin.sms-providers.v1/pages/sms-providers")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().sms
@@ -1086,9 +1071,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "extensions:develop.sidePanel.categories.pushProvider",
-            component: lazy(() =>
-                import("@wso2is/admin.push-providers.v1/pages/push-providers")
-            ),
+            component: lazy(() => import("@wso2is/admin.push-providers.v1/pages/push-providers")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().push
@@ -1104,11 +1087,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.AccountManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1123,11 +1102,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1137,17 +1112,12 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     path: AppConstants.getPaths()
                         .get("GOVERNANCE_CONNECTOR_EDIT")
                         .replace(":categoryId", ServerConfigurationsConstants.USER_ONBOARDING_CONNECTOR_ID)
-                        .replace(":connectorId",
-                            ServerConfigurationsConstants.ORGANIZATION_SELF_SERVICE_CONNECTOR_ID),
+                        .replace(":connectorId", ServerConfigurationsConstants.ORGANIZATION_SELF_SERVICE_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1157,8 +1127,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     path: AppConstants.getPaths()
                         .get("GOVERNANCE_CONNECTOR_EDIT")
                         .replace(":categoryId", ServerConfigurationsConstants.USER_ONBOARDING_CONNECTOR_ID)
-                        .replace(":connectorId",
-                            ServerConfigurationsConstants.ASK_PASSWORD_CONNECTOR_ID),
+                        .replace(":connectorId", ServerConfigurationsConstants.ASK_PASSWORD_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
@@ -1176,16 +1145,10 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-listing-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-listing-page")),
             exact: true,
             icon: {
-                icon: getSidePanelIcons().connectors[
-                    ServerConfigurationsConstants.USER_ONBOARDING_CONNECTOR_ID
-                ]
+                icon: getSidePanelIcons().connectors[ServerConfigurationsConstants.USER_ONBOARDING_CONNECTOR_ID]
             },
             id: "userOnboarding",
             name: "Self Registration",
@@ -1200,11 +1163,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.AccountManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1213,23 +1172,13 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     name: "Password Recovery",
                     path: AppConstants.getPaths()
                         .get("GOVERNANCE_CONNECTOR_EDIT")
-                        .replace(
-                            ":categoryId",
-                            ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CONNECTOR_CATEGORY_ID
-                        )
-                        .replace(
-                            ":connectorId",
-                            ServerConfigurationsConstants.ACCOUNT_RECOVERY_CONNECTOR_ID
-                        ),
+                        .replace(":categoryId", ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CONNECTOR_CATEGORY_ID)
+                        .replace(":connectorId", ServerConfigurationsConstants.ACCOUNT_RECOVERY_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1238,27 +1187,14 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     name: "Username Recovery",
                     path: AppConstants.getPaths()
                         .get("USERNAME_RECOVERY_CONNECTOR_EDIT")
-                        .replace(
-                            ":type",
-                            "username"
-                        )
-                        .replace(
-                            ":categoryId",
-                            ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CONNECTOR_CATEGORY_ID
-                        )
-                        .replace(
-                            ":connectorId",
-                            ServerConfigurationsConstants.ACCOUNT_RECOVERY_CONNECTOR_ID
-                        ),
+                        .replace(":type", "username")
+                        .replace(":categoryId", ServerConfigurationsConstants.ACCOUNT_MANAGEMENT_CONNECTOR_CATEGORY_ID)
+                        .replace(":connectorId", ServerConfigurationsConstants.ACCOUNT_RECOVERY_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-listing-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-listing-page")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().connectors[
@@ -1278,11 +1214,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.AccountManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1295,19 +1227,12 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                             ":categoryId",
                             ServerConfigurationsConstants.LOGIN_ATTEMPT_SECURITY_CONNECTOR_CATEGORY_ID
                         )
-                        .replace(
-                            ":connectorId",
-                            ServerConfigurationsConstants.ACCOUNT_LOCKING_CONNECTOR_ID
-                        ),
+                        .replace(":connectorId", ServerConfigurationsConstants.ACCOUNT_LOCKING_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import(
-                            "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                        )
-                    ),
+                    component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1320,17 +1245,12 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                             ":categoryId",
                             ServerConfigurationsConstants.LOGIN_ATTEMPT_SECURITY_CONNECTOR_CATEGORY_ID
                         )
-                        .replace(
-                            ":connectorId",
-                            ServerConfigurationsConstants.CAPTCHA_FOR_SSO_LOGIN_CONNECTOR_ID
-                        ),
+                        .replace(":connectorId", ServerConfigurationsConstants.CAPTCHA_FOR_SSO_LOGIN_CONNECTOR_ID),
                     protected: true,
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.validation.v1/pages/validation-config-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.validation.v1/pages/validation-config-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().organization
@@ -1342,11 +1262,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-listing-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-listing-page")),
             exact: true,
             icon: {
                 icon: getSidePanelIcons().connectors[
@@ -1369,7 +1285,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     children: [
                         {
                             component: lazy(() =>
-                                import("@wso2is/admin.logs.v1/pages/logs-settings-configuration-page")),
+                                import("@wso2is/admin.logs.v1/pages/logs-settings-configuration-page")
+                            ),
                             exact: true,
                             icon: {
                                 icon: getSidePanelIcons().childIcon
@@ -1382,7 +1299,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                         },
                         {
                             component: lazy(() =>
-                                import("@wso2is/admin.logs.v1/pages/logs-settings-configuration-page")),
+                                import("@wso2is/admin.logs.v1/pages/logs-settings-configuration-page")
+                            ),
                             exact: true,
                             icon: {
                                 icon: getSidePanelIcons().childIcon
@@ -1408,24 +1326,20 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             ],
             component: lazy(() => import("@wso2is/admin.logs.v1/pages/logs-page")),
             exact: true,
-            featureGateIds: [ FeatureGateConstants.SAAS_FEATURES_IDENTIFIER ],
+            featureGateIds: [FeatureGateConstants.SAAS_FEATURES_IDENTIFIER],
             icon: {
                 icon: import("@wso2is/admin.extensions.v1/assets/images/icons/event-publishing.svg")
             },
             id: "logs",
             name: "extensions:develop.sidePanel.monitor",
             order: 22,
-            path: `${ AppConstants.getDeveloperViewBasePath() }/logs`,
+            path: `${AppConstants.getDeveloperViewBasePath()}/logs`,
             protected: true,
             showOnSidePanel: true
         },
         {
             category: "extensions:develop.sidePanel.categories.monitor",
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.analytics.v1/pages/insights-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.analytics.v1/pages/insights-page")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.INSIGHTS,
             icon: {
@@ -1439,14 +1353,8 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             showOnSidePanel: true
         },
         {
-            category: showAnalyticsSettingsAsTab
-                ? "extensions:develop.sidePanel.categories.monitor"
-                : undefined,
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.analytics.v1/pages/analytics-settings-page"
-                )
-            ),
+            category: showAnalyticsSettingsAsTab ? "extensions:develop.sidePanel.categories.monitor" : undefined,
+            component: lazy(() => import("@wso2is/admin.analytics.v1/pages/analytics-settings-page")),
             exact: true,
             icon: {
                 icon: <LightbulbOnIcon fill="black" className="icon" />
@@ -1460,11 +1368,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
         },
         {
             category: "extensions:manage.sidePanel.categories.monitor",
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
             exact: true,
             icon: {
                 icon: <LinearNodesIcon fill="black" className="icon" />
@@ -1472,24 +1376,15 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             id: "analytics",
             name: "Analytics",
             order: 26,
-            path: AppConstants.getPaths().get("ANALYTICS")
-                .replace(
-                    ":categoryId",
-                    ServerConfigurationsConstants.OTHER_SETTINGS_CONNECTOR_CATEGORY_ID
-                )
-                .replace(
-                    ":connectorId",
-                    ServerConfigurationsConstants.ANALYTICS_ENGINE_CONNECTOR_ID
-                ),
+            path: AppConstants.getPaths()
+                .get("ANALYTICS")
+                .replace(":categoryId", ServerConfigurationsConstants.OTHER_SETTINGS_CONNECTOR_CATEGORY_ID)
+                .replace(":connectorId", ServerConfigurationsConstants.ANALYTICS_ENGINE_CONNECTOR_ID),
             protected: true,
             showOnSidePanel: false
         },
         {
-            component: lazy(() =>
-                import(
-                    "@wso2is/admin.server-configurations.v1/pages/connector-edit-page"
-                )
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/connector-edit-page")),
             exact: true,
             icon: {
                 icon: <LinearNodesIcon fill="black" className="icon" />
@@ -1497,8 +1392,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             id: "dynamicConnector",
             name: "Dynamic Connector",
             order: 998,
-            path: AppConstants.getPaths()
-                .get("GOVERNANCE_CONNECTOR_EDIT"),
+            path: AppConstants.getPaths().get("GOVERNANCE_CONNECTOR_EDIT"),
             protected: true,
             showOnSidePanel: false
         },
@@ -1536,9 +1430,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                 },
                 {
                     component: lazy(() =>
-                        import(
-                            "@wso2is/admin.approval-workflows.v1/pages/approval-workflow-create-page"
-                        )
+                        import("@wso2is/admin.approval-workflows.v1/pages/approval-workflow-create-page")
                     ),
                     exact: true,
                     icon: {
@@ -1640,8 +1532,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                 },
                 {
                     component: lazy(() => {
-                        return import(
-                            "@wso2is/admin.console-settings.v1/pages/console-administrator-edit-page");
+                        return import("@wso2is/admin.console-settings.v1/pages/console-administrator-edit-page");
                     }),
                     exact: false,
                     icon: { icon: getSidePanelIcons().childIcon },
@@ -1722,9 +1613,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.userManagement",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.groups.v1/pages/group-edit")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.groups.v1/pages/group-edit")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1752,9 +1641,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.extensions",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.actions.v1/pages/action-configuration-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.actions.v1/pages/action-configuration-page")),
                     exact: true,
                     id: "pre-issue-access-token",
                     name: "Pre Issue Access Token",
@@ -1763,9 +1650,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.actions.v1/pages/action-configuration-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.actions.v1/pages/action-configuration-page")),
                     exact: true,
                     id: "pre-issue-id-token",
                     name: "Pre Issue ID Token",
@@ -1774,9 +1659,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.actions.v1/pages/action-configuration-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.actions.v1/pages/action-configuration-page")),
                     exact: true,
                     id: "pre-update-password",
                     name: "Pre Update Password",
@@ -1785,9 +1668,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 },
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.actions.v1/pages/action-configuration-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.actions.v1/pages/action-configuration-page")),
                     exact: true,
                     id: "pre-update-profile",
                     name: "Pre Update Profile",
@@ -1796,9 +1677,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import("@wso2is/admin.actions.v1/pages/actions")
-            ),
+            component: lazy(() => import("@wso2is/admin.actions.v1/pages/actions")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.ACTIONS,
             icon: {
@@ -1815,9 +1694,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.extensions",
             children: [
                 {
-                    component: lazy(() =>
-                        import("@wso2is/admin.webhooks.v1/pages/webhook-edit-page")
-                    ),
+                    component: lazy(() => import("@wso2is/admin.webhooks.v1/pages/webhook-edit-page")),
                     exact: true,
                     icon: {
                         icon: getSidePanelIcons().childIcon
@@ -1841,9 +1718,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
                     showOnSidePanel: false
                 }
             ],
-            component: lazy(() =>
-                import("@wso2is/admin.webhooks.v1/pages/webhook-list-page")
-            ),
+            component: lazy(() => import("@wso2is/admin.webhooks.v1/pages/webhook-list-page")),
             exact: true,
             featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.WEBHOOKS,
             icon: {
@@ -1856,241 +1731,236 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             protected: true,
             showOnSidePanel: true
         },
-        ...(isCDSUnifiedProfileViewEnabled() ? [
-            {
-                category: "extensions:manage.sidePanel.categories.customerDataService",
-                children: [
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/profiles")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "customerDataProfiles",
-                        name: "customerDataService:sidePanel.Profiles",
-                        path: AppConstants.getPaths().get("PROFILES"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/components/profile")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "profile",
-                        name: "Profile View",
-                        path: AppConstants.getPaths().get("PROFILE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attributes")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "customerDataProfileAttributes",
-                        name: "customerDataService:sidePanel.ProfileAttributes",
-                        path: AppConstants.getPaths().get("PROFILE_ATTRIBUTES"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attribute-create-page")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "createProfileAttribute",
-                        name: "Create profile attribute",
-                        path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE_CREATE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/components/profile-attribute")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "UpdateProfileAttribute",
-                        name: "Update profile attribute",
-                        path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rules")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "customerDataUnificationRules",
-                        name: "customerDataService:sidePanel.UnificationRules",
-                        path: AppConstants.getPaths().get("UNIFICATION_RULES"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rule-create-page")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "createUnificationRule",
-                        name: "Create Unification Rule",
-                        path: AppConstants.getPaths().get("UNIFICATION_RULE_CREATE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/review-tasks")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "customerDataReviewTasks",
-                        name: "customerDataService:reviewTasks.page.title",
-                        path: AppConstants.getPaths().get("CUSTOMER_DATA_REVIEW_TASKS"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/customer-data-settings")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "customerDataSettings",
-                        name: "customerDataService:resolutionSettings.page.title",
-                        path: AppConstants.getPaths().get("CUSTOMER_DATA_SETTINGS"),
-                        protected: true,
-                        showOnSidePanel: false
-                    }
-                ],
-                component: lazy(() =>
-                    import("@wso2is/admin.cds.v1/pages/customer-data-profile")
-                ),
-                exact: true,
-                featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_SERVICE,
-                icon: {
-                    icon: <CustomerDataIcon className="icon" fill="black" />
-                },
-                id: "customerDataService",
-                name: "customerDataService:sidePanel.customerDataProfile",
-                order: 32,
-                path: AppConstants.getPaths().get("CUSTOMER_DATA_PROFILE"),
-                protected: true,
-                showOnSidePanel: true
-            }
-        ] : [
-            {
-                category: "extensions:manage.sidePanel.categories.customerDataService",
-                children: [
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/components/profile")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "profile",
-                        name: "Profile View",
-                        path: AppConstants.getPaths().get("PROFILE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    }
-                ],
-                component: lazy(() =>
-                    import("@wso2is/admin.cds.v1/pages/profiles")
-                ),
-                exact: true,
-                featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILES,
-                icon: {
-                    icon: <ProfilesIcon className="icon" fill="black" />
-                },
-                id: "customerDataProfiles",
-                name: "customerDataService:sidePanel.Profiles",
-                order: 33,
-                path: AppConstants.getPaths().get("PROFILES"),
-                protected: true,
-                showOnSidePanel: true
-            },
-            {
-                category: "extensions:manage.sidePanel.categories.customerDataService",
-                children: [
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attribute-create-page")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "createProfileAttribute",
-                        name: "Create profile attribute",
-                        path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE_CREATE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    },
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/components/profile-attribute")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "UpdateProfileAttribute",
-                        name: "Update profile attribute",
-                        path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    }
-                ],
-                component: lazy(() =>
-                    import("@wso2is/admin.cds.v1/pages/profile-attributes")
-                ),
-                exact: true,
-                featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILE_ATTRIBUTES,
-                icon: {
-                    icon: <ProfileAttributesIcon className="icon" fill="black" />
-                },
-                id: "customerDataProfileAttributes",
-                name: "customerDataService:sidePanel.ProfileAttributes",
-                order: 33,
-                path: AppConstants.getPaths().get("PROFILE_ATTRIBUTES"),
-                protected: true,
-                showOnSidePanel: true
-            },
-            {
-                category: "extensions:manage.sidePanel.categories.customerDataService",
-                children: [
-                    {
-                        component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rule-create-page")),
-                        exact: true,
-                        icon: {
-                            icon: getSidePanelIcons().childIcon
-                        },
-                        id: "createUnificationRule",
-                        name: "Create Unification Rule",
-                        path: AppConstants.getPaths().get("UNIFICATION_RULE_CREATE"),
-                        protected: true,
-                        showOnSidePanel: false
-                    }
-                ],
-                component: lazy(() =>
-                    import("@wso2is/admin.cds.v1/pages/unification-rules")
-                ),
-                exact: true,
-                featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILES_UNIFICATION_RULES,
-                icon: {
-                    icon: <UnificationRuleIcon className="icon" fill="black" />
-                },
-                id: "customerDataUnificationRules",
-                name: "customerDataService:sidePanel.UnificationRules",
-                order: 34,
-                path: AppConstants.getPaths().get("UNIFICATION_RULES"),
-                protected: true,
-                showOnSidePanel: true
-            }
-        ]),
+        ...(isCDSUnifiedProfileViewEnabled()
+            ? [
+                  {
+                      category: "extensions:manage.sidePanel.categories.customerDataService",
+                      children: [
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/profiles")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "customerDataProfiles",
+                              name: "customerDataService:sidePanel.Profiles",
+                              path: AppConstants.getPaths().get("PROFILES"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/components/profile")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "profile",
+                              name: "Profile View",
+                              path: AppConstants.getPaths().get("PROFILE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attributes")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "customerDataProfileAttributes",
+                              name: "customerDataService:sidePanel.ProfileAttributes",
+                              path: AppConstants.getPaths().get("PROFILE_ATTRIBUTES"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attribute-create-page")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "createProfileAttribute",
+                              name: "Create profile attribute",
+                              path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE_CREATE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/components/profile-attribute")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "UpdateProfileAttribute",
+                              name: "Update profile attribute",
+                              path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rules")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "customerDataUnificationRules",
+                              name: "customerDataService:sidePanel.UnificationRules",
+                              path: AppConstants.getPaths().get("UNIFICATION_RULES"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rule-create-page")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "createUnificationRule",
+                              name: "Create Unification Rule",
+                              path: AppConstants.getPaths().get("UNIFICATION_RULE_CREATE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/review-tasks")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "customerDataReviewTasks",
+                              name: "customerDataService:reviewTasks.page.title",
+                              path: AppConstants.getPaths().get("CUSTOMER_DATA_REVIEW_TASKS"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/customer-data-settings")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "customerDataSettings",
+                              name: "customerDataService:resolutionSettings.page.title",
+                              path: AppConstants.getPaths().get("CUSTOMER_DATA_SETTINGS"),
+                              protected: true,
+                              showOnSidePanel: false
+                          }
+                      ],
+                      component: lazy(() => import("@wso2is/admin.cds.v1/pages/customer-data-profile")),
+                      exact: true,
+                      featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_SERVICE,
+                      icon: {
+                          icon: <CustomerDataIcon className="icon" fill="black" />
+                      },
+                      id: "customerDataService",
+                      name: "customerDataService:sidePanel.customerDataProfile",
+                      order: 32,
+                      path: AppConstants.getPaths().get("CUSTOMER_DATA_PROFILE"),
+                      protected: true,
+                      showOnSidePanel: true
+                  }
+              ]
+            : [
+                  {
+                      category: "extensions:manage.sidePanel.categories.customerDataService",
+                      children: [
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/components/profile")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "profile",
+                              name: "Profile View",
+                              path: AppConstants.getPaths().get("PROFILE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          }
+                      ],
+                      component: lazy(() => import("@wso2is/admin.cds.v1/pages/profiles")),
+                      exact: true,
+                      featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILES,
+                      icon: {
+                          icon: <ProfilesIcon className="icon" fill="black" />
+                      },
+                      id: "customerDataProfiles",
+                      name: "customerDataService:sidePanel.Profiles",
+                      order: 33,
+                      path: AppConstants.getPaths().get("PROFILES"),
+                      protected: true,
+                      showOnSidePanel: true
+                  },
+                  {
+                      category: "extensions:manage.sidePanel.categories.customerDataService",
+                      children: [
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attribute-create-page")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "createProfileAttribute",
+                              name: "Create profile attribute",
+                              path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE_CREATE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          },
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/components/profile-attribute")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "UpdateProfileAttribute",
+                              name: "Update profile attribute",
+                              path: AppConstants.getPaths().get("PROFILE_ATTRIBUTE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          }
+                      ],
+                      component: lazy(() => import("@wso2is/admin.cds.v1/pages/profile-attributes")),
+                      exact: true,
+                      featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILE_ATTRIBUTES,
+                      icon: {
+                          icon: <ProfileAttributesIcon className="icon" fill="black" />
+                      },
+                      id: "customerDataProfileAttributes",
+                      name: "customerDataService:sidePanel.ProfileAttributes",
+                      order: 33,
+                      path: AppConstants.getPaths().get("PROFILE_ATTRIBUTES"),
+                      protected: true,
+                      showOnSidePanel: true
+                  },
+                  {
+                      category: "extensions:manage.sidePanel.categories.customerDataService",
+                      children: [
+                          {
+                              component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rule-create-page")),
+                              exact: true,
+                              icon: {
+                                  icon: getSidePanelIcons().childIcon
+                              },
+                              id: "createUnificationRule",
+                              name: "Create Unification Rule",
+                              path: AppConstants.getPaths().get("UNIFICATION_RULE_CREATE"),
+                              protected: true,
+                              showOnSidePanel: false
+                          }
+                      ],
+                      component: lazy(() => import("@wso2is/admin.cds.v1/pages/unification-rules")),
+                      exact: true,
+                      featureFlagKey:
+                          FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.CUSTOMER_DATA_PROFILES_UNIFICATION_RULES,
+                      icon: {
+                          icon: <UnificationRuleIcon className="icon" fill="black" />
+                      },
+                      id: "customerDataUnificationRules",
+                      name: "customerDataService:sidePanel.UnificationRules",
+                      order: 34,
+                      path: AppConstants.getPaths().get("UNIFICATION_RULES"),
+                      protected: true,
+                      showOnSidePanel: true
+                  }
+              ]),
         {
             category: "console:manage.features.sidePanel.categories.configurations",
             component: lazy(() =>
@@ -2108,9 +1978,7 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             showOnSidePanel: false
         },
         {
-            component: lazy(() => import(
-                "@wso2is/admin.server-configurations.v1/pages/governance-connectors")
-            ),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/governance-connectors")),
             exact: true,
             icon: null,
             id: "governanceConnectors",
@@ -2121,13 +1989,13 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             showOnSidePanel: false
         },
         {
-            component: lazy(() => import(
-                "@wso2is/admin.server-configurations.v1/pages/multi-attribute-login-edit")),
+            component: lazy(() => import("@wso2is/admin.server-configurations.v1/pages/multi-attribute-login-edit")),
             exact: true,
             icon: null,
             id: "multiAttributeLogin",
-            name: "governanceConnectors:connectorCategories.accountManagement." +
-            "connectors.multiattributeLoginHandler.friendlyName",
+            name:
+                "governanceConnectors:connectorCategories.accountManagement." +
+                "connectors.multiattributeLoginHandler.friendlyName",
             order: 999,
             path: AppConstants.getPaths().get("MULTI_ATTRIBUTE_LOGIN"),
             protected: true,
@@ -2152,51 +2020,36 @@ export const getAppViewRoutes = (): RouteInterface[] => {
     }
 
     if (isMcpServersFeatureEnabled) {
-        defaultRoutes.push(
-            {
-                category: "console:develop.features.sidePanel.categories.application",
-                children: [
-                    {
-                        component: lazy(() =>
-                            import("@wso2is/admin.api-resources.v2/pages/api-resource-edit")
-                        ),
-                        exact: true,
-                        id: "mcpServers-edit",
-                        name: "extensions:develop.sidePanel.mcpServers",
-                        path: AppConstants.getPaths().get("MCP_SERVER_EDIT"),
-                        protected: true,
-                        showOnSidePanel: false
-                    }
-                ],
-                component: lazy(() =>
-                    import("@wso2is/admin.api-resources.v2/pages/api-resources")
-                ),
-                exact: true,
-                featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.MCP_SERVERS,
-                icon: {
-                    icon: getSidePanelIcons().mcpServers
-                },
-                id: "mcpServers",
-                name: "extensions:develop.sidePanel.mcpServers",
-                order: 2,
-                path: AppConstants.getPaths().get("MCP_SERVERS"),
-                protected: true,
-                showOnSidePanel: true
-            }
-        );
+        defaultRoutes.push({
+            category: "console:develop.features.sidePanel.categories.application",
+            children: [
+                {
+                    component: lazy(() => import("@wso2is/admin.api-resources.v2/pages/api-resource-edit")),
+                    exact: true,
+                    id: "mcpServers-edit",
+                    name: "extensions:develop.sidePanel.mcpServers",
+                    path: AppConstants.getPaths().get("MCP_SERVER_EDIT"),
+                    protected: true,
+                    showOnSidePanel: false
+                }
+            ],
+            component: lazy(() => import("@wso2is/admin.api-resources.v2/pages/api-resources")),
+            exact: true,
+            featureFlagKey: FeatureFlagConstants.FEATURE_FLAG_KEY_MAP.MCP_SERVERS,
+            icon: {
+                icon: getSidePanelIcons().mcpServers
+            },
+            id: "mcpServers",
+            name: "extensions:develop.sidePanel.mcpServers",
+            order: 2,
+            path: AppConstants.getPaths().get("MCP_SERVERS"),
+            protected: true,
+            showOnSidePanel: true
+        });
     }
 
-
     const routes: RouteInterface[] = values(
-        merge(
-            keyBy(
-                compact([
-                    ...defaultRoutes,
-                    ...commonConfig.extendedRoutes()
-                ]),
-                "id"
-            )
-        )
+        merge(keyBy(compact([...defaultRoutes, ...commonConfig.extendedRoutes()]), "id"))
     );
 
     routes.push({

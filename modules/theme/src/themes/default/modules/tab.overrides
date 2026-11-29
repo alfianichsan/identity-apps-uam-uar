@@ -24,6 +24,20 @@
 .tabs {
     &.resource-tabs {
         > .ui.menu {
+            overflow-x: auto;
+            overflow-y: hidden;
+            flex-wrap: nowrap;
+            white-space: nowrap;
+            -webkit-overflow-scrolling: touch;
+
+            &::-webkit-scrollbar {
+                height: 4px;
+            }
+            &::-webkit-scrollbar-thumb {
+                background: rgba(0, 0, 0, 0.2);
+                border-radius: 4px;
+            }
+
             .item {
                 &.active {
                     border-bottom-color: @primaryColor;

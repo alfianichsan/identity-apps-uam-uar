@@ -5,10 +5,7 @@
         "esModuleInterop": true,
         "experimentalDecorators": true,
         "importHelpers": true,
-        "lib": [
-            "ESNext",
-            "dom"
-        ],
+        "lib": ["ESNext", "dom"],
         "baseUrl": ".",
         "module": "esnext",
         "moduleResolution": "node",
@@ -22,14 +19,9 @@
             "@wso2is/forms/*": ["./modules/forms/*"],
             "@wso2is/forms/src/*": ["./modules/forms/src/*"],
             "@wso2is/forms/legacy": ["./modules/forms/src/legacy/index.ts"],
-            "@wso2is/react-components": [
-                "./modules/react-components/src/index.ts"
-            ]
+            "@wso2is/react-components": ["./modules/react-components/src/index.ts"]
         }
     },
     "compileOnSave": false,
-    "exclude": [
-        "node_modules",
-        "tmp"
-    ]
+    "exclude": ["node_modules", "tmp"]
 }

@@ -30,6 +30,7 @@ import React, {
     ReactNode,
     SyntheticEvent,
     useEffect,
+    useRef,
     useState
 } from "react";
 import { Card, MenuProps, Placeholder, SemanticShorthandItem, Tab, TabPaneProps, TabProps } from "semantic-ui-react";
@@ -161,6 +162,17 @@ export const ResourceTab: FunctionComponent<ResourceTabPropsInterface> & Resourc
 
     const [ activeIndex, setActiveIndex ] = useState<number | string>(defaultActiveIndex);
     const [ isTabChanged, setIsTabChanged ] = useState<boolean>(false);
+
+    const menuRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (menuRef.current) {
+            const activeItem = menuRef.current.querySelector('.item.active');
+            if (activeItem) {
+                activeItem.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
+        }
+    }, [activeIndex]);
 
     /**
      * Called to set the pane index as the active tab index if it is needed to redirect to a specific tab
