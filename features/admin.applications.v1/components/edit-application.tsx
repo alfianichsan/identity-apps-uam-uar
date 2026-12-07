@@ -1154,7 +1154,7 @@ export const EditApplication: FunctionComponent<EditApplicationPropsInterface> =
             return [...tabs, {
                 componentId: "application-pic",
                 "data-tabid": "application-pic",
-                menuItem: "Penanggung Jawab",
+                menuItem: "UAM UAR",
                 render: () => (
                     <ResourceTab.Pane controlledSegmentation>
                         <ApplicationPIC

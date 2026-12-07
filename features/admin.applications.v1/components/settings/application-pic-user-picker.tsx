@@ -27,8 +27,20 @@ import { UserBasicInterface } from "@wso2is/admin.users.v1/models/user";
 import debounce from "lodash-es/debounce";
 import React, { FunctionComponent, HTMLAttributes, ReactElement, SyntheticEvent, useEffect, useMemo, useState } from "react";
 import { PICUser } from "./application-pic-model";
-interface Props { label: string; value: PICUser | null; onChange: (user: PICUser | null) => void; disabled?: boolean; }
-const ApplicationPICUserPicker: FunctionComponent<Props> = ({ label, value, onChange, disabled }): ReactElement => {
+interface Props {
+    label: string;
+    value: PICUser | null;
+    onChange: (user: PICUser | null) => void;
+    disabled?: boolean;
+    excludeUserIds?: string[];
+}
+const ApplicationPICUserPicker: FunctionComponent<Props> = ({
+    label,
+    value,
+    onChange,
+    disabled,
+    excludeUserIds = []
+}: Props): ReactElement => {
     const [ query, setQuery ] = useState<string>("");
     const [ waiting, setWaiting ] = useState<boolean>(false);
     const search = useMemo(() => debounce((text: string): void => { setQuery(text.trim()); setWaiting(false); }, RoleConstants.DEBOUNCE_TIMEOUT), []);
@@ -36,10 +48,22 @@ const ApplicationPICUserPicker: FunctionComponent<Props> = ({ label, value, onCh
     // Quote and escape the SCIM filter value instead of interpreting user input as filter syntax.
     const filter = query ? `userName co "${query.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : null;
     const { data, isLoading, error } = useUsersList(null, null, filter, null, null, null);
-    const options: UserBasicInterface[] = Array.isArray(data?.Resources) ? data.Resources : [];
-    const selected = value ? ({ id: value.id, userName: value.userName } as UserBasicInterface) : null;
-    return <Autocomplete<UserBasicInterface, false, false, false>
-        options={ selected && !options.some((user) => user.id === selected.id) ? [selected, ...options] : options }
+    const excludedSet: Set<string> = useMemo(
+        () => new Set(excludeUserIds.filter((id: string): boolean => Boolean(id) && id !== value?.id)),
+        [ excludeUserIds, value?.id ]
+    );
+    const options: UserBasicInterface[] = (Array.isArray(data?.Resources) ? data.Resources : []).filter(
+        (user: UserBasicInterface): boolean => !excludedSet.has(user.id)
+    );
+    const selected: UserBasicInterface | null = value
+        ? ({ id: value.id, userName: value.userName } as UserBasicInterface)
+        : null;
+    const mergedOptions: UserBasicInterface[] = selected && !options.some((user: UserBasicInterface) => user.id === selected.id)
+        ? [ selected, ...options ]
+        : options;
+
+    return <Autocomplete
+        options={ mergedOptions }
         value={ selected } disabled={ disabled } loading={ Boolean(isLoading) || waiting }
         filterOptions={ (users): UserBasicInterface[] => users }
         getOptionLabel={ (user): string => RoleManagementUtils.getUserUsername(user) || user.userName || user.id }

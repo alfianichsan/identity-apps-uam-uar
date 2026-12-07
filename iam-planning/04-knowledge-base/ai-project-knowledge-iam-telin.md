@@ -1,0 +1,261 @@
+# AI PROJECT KNOWLEDGE BASE (IAM-Telin): UAM, UAR, Executive Summary & Application PIC / Tab UAM UAR
+
+> **Single Source of Truth (SSoT)** for AI Agents and Engineers maintaining and extending the **IAM-Telin** project — a customization of the `wso2/identity-apps` (`apps/console` & `features/admin.applications.v1`) monorepo targeting **WSO2 Identity Server v7.3.x** for IAM Telin access governance requirements: **User Access Management (UAM)**, **User Access Review (UAR)**, **Executive Summary**, and **Application PIC / Tab UAM UAR (`#tab=application-pic`)**.
+
+---
+
+## 1. Project Overview & Architectural Context
+
+- **Project Identity:** **IAM-Telin** — custom enterprise access governance implementation built on top of WSO2 Identity Server v7.3.x for IAM Telin.
+- **Repository & Stack:** Fork of `wso2/identity-apps`, monorepo managed via **Nx 17** and **pnpm 8**, written in **React 18**, **TypeScript 5.1**, utilizing **Oxygen UI** (`@oxygen-ui/react`), **Material-UI (MUI)**, and **Semantic UI React** under WSO2 Identity Server v7.3.x architecture.
+- **Target Tenant / Console Environment:** `/t/carbon.super/console/...` (Admin Console running on port `9001` during development).
+- **Core Customization Goal:** Add governance, compliance, and auditing workflows specifically tailored for IAM Telin enterprise requirements:
+  1. **UAM (User Access Management):** Role-position matrix visualization, approval request lifecycle (`Draft` → `Pending` → `Approved` / `Returned`), and CSV export.
+  2. **UAR (User Access Review):** Periodic access certification, item-level review (Retain/Revoke/Modify), BPO approval, and audit history.
+  3. **Executive Summary:** High-level dashboard widget metrics, overdue tracking, and breakdown by application and status.
+  4. **Application PIC / Tab UAM UAR (`#tab=application-pic`):** Application-scoped responsibility assignment (displayed with UI tab & heading label **"UAM UAR"**) managing **Drafter UAM**, **Sequential AO (Application Owner) Steps (1..N)**, **Drafter UAR**, and **Sequential BPO (Business Process Owner) Steps (1..N)**, backed by live WSO2 user search and browser persistence. *(Note: Current phase ends at final `Approved` status as the handover basis for manual IT Telin execution; no auto-provisioning/revocation yet.)*
+- **Architectural Hybridity (Current State):** Core application metadata (list, basic configuration) fetches real data from WSO2IS SCIM 2.0 / REST APIs (`useApplicationList`, `useScimUsers`), while custom workflow state, assignments, matrices, and approval histories persist in **browser client-side storage** (`localStorage`) or local mocks.
+
+---
+
+## 2. Complete File Inventory & Change Map
+
+| File Path | Status | Feature Area | Detailed Responsibility |
+| :--- | :--- | :--- | :--- |
+| `apps/console/src/pages/uam/index.tsx` | **New** | UAM Page | Main UAM console view, matrix rendering, request workflow progression, history table, and SCIM application integration. |
+| `apps/console/src/pages/uam/model.ts` | **New** | UAM Model | TypeScript interfaces (`Role`, `Position`, `Assignment`, `Application`, `MatrixRow`, `UAMRequest`, `ApprovalEvent`), matrix building algorithm (`buildMatrix`), and CSV generator. |
+| `apps/console/src/pages/uam/styles.tsx` | **New** | UAM Styles | Styled-components layout wrappers (`Content`, `Panel`, `Row`, `Cards`) for UAM console views. |
+| `apps/console/src/pages/uar/index.tsx` | **New** | UAR Page | Periodic review console, item filtering, pagination, Drafter vs BPO roles, bulk actions, and modal dialogs. |
+| `apps/console/src/pages/uar/model.ts` | **New** | UAR Model | Types (`ReviewRequestInterface`, `AccessItemInterface`, `ApplicationInterface`, `Recommendation`, `ItemStatus`), mock applications, and default review requests. |
+| `apps/console/src/pages/uar/styles.tsx` | **New** | UAR Styles | Layout wrappers for UAR console views. |
+| `apps/console/src/pages/executive-summary/index.tsx` | **New** | Executive Summary | Dashboard stats widgets, personalization dialog, detail drawer, and application account breakdown cards. |
+| `apps/console/src/pages/executive-summary/model.ts` | **New** | Executive Summary | Summary interfaces (`RequestSummary`, `Filters`), KPI aggregator (`summarize`), overdue checker (`isOverdue`), and CSV exporter. |
+| `apps/console/src/pages/executive-summary/styles.tsx` | **New** | Executive Summary | Layout wrappers for Executive Summary. |
+| `features/admin.applications.v1/components/settings/application-pic.tsx` | **New** | Application PIC / Tab UAM UAR | Application detail tab (`#tab=application-pic`, UI title **"UAM UAR"**) rendering Drafter/AO/BPO assignment editors, approval step builders, history table, and permission preview. |
+| `features/admin.applications.v1/components/settings/application-pic-model.ts` | **New** | Application PIC Model | PIC interfaces (`PICAssignment`, `ApprovalStep`, `PICUser`, `PICChange`), step manipulation helpers (`insertApprovalStep`, `removeApprovalStep`, `moveApprovalStep`), storage key generator (`picStorageKey`), and JSON validator/parser (`readPICAssignment`). |
+| `features/admin.applications.v1/components/settings/application-pic-user-picker.tsx` | **New** | Application PIC User Picker | Autocomplete / search component leveraging WSO2 SCIM users API (`useScimUsers`) for selecting valid users. |
+| `apps/console/src/configs/routes.tsx` | **Modified** | Routing & Navigation | Registers `/uam`, `/uar`, and `/executive-summary` routes into the Console routing system. |
+| `apps/console/src/layouts/dashboard-layout.tsx` | **Modified** | Navigation / Sidebar | Groups Executive Summary (`/executive-summary`), UAM (`/uam`), and UAR (`/uar`) into a single native collapsible dropdown menu (`UAM & UAR`) in the WSO2 Console left navigation pane. |
+| `features/admin.applications.v1/components/edit-application.tsx` | **Modified** | Application Detail Tabs | Registers `application-pic` (`data-tabid: "application-pic"`, `componentId: "application-pic"`, `menuItem: "UAM UAR"`) in `getFinalRenderingTabPanes()` within the application edit view (`/applications/:id#tab=application-pic`). |
+
+---
+
+## 3. Routing, Navigation & Entry Points
+
+### 3.1. Custom URL Patterns & Hashes
+- **Executive Summary:** `/t/carbon.super/console/executive-summary` (or root console dashboard depending on base path).
+- **User Access Management (UAM):** `/t/carbon.super/console/uam`
+- **User Access Review (UAR):** `/t/carbon.super/console/uar`
+- **Application PIC / Tab UAM UAR (`#tab=application-pic`):** `/t/carbon.super/console/applications/:id#tab=application-pic` (displayed in the Application Detail tab bar as **"UAM UAR"**).
+
+### 3.2. Technical Registration Mechanism
+- **Routes Definition (`apps/console/src/configs/routes.tsx`):** Custom route entries mapped to imported page components with proper breadcrumb and permission metadata.
+- **Side Navigation (`apps/console/src/layouts/dashboard-layout.tsx`):** Groups `executive-summary-mockup`, `uam-mockup`, and `uar-mockup` into a single native Oxygen UI `CollapsibleNavbarItem` dropdown (`id: "uam-uar-governance"`, label `"UAM & UAR"`) under the `manage` category, auto-expanding whenever any child route is active.
+- **Application Detail Tabs (`features/admin.applications.v1/components/edit-application.tsx`):** Registered in `getFinalRenderingTabPanes()` with `componentId: "application-pic"`, `"data-tabid": "application-pic"`, and `menuItem: "UAM UAR"`, rendering `<ApplicationPIC />` with `storageKey` derived via `picStorageKey(tenantDomain, application.id, window.location.pathname)`.
+
+---
+
+## 4. Functional & Business Workflow Specifications
+
+### 4.1. Application PIC / Tab UAM UAR (`#tab=application-pic`)
+- **UI Display vs Internal Identifiers:** Displayed to users as tab **"UAM UAR"** with `<Header as="h3">UAM UAR</Header>`, while preserving internal hash `#tab=application-pic`, `data-componentid="application-pic"`, and `picStorageKey`.
+- **Role Hierarchy:**
+  - **Drafter UAM:** Single user responsible for initiating/drafting UAM requests for the application.
+  - **AO (Application Owner) Steps (1..N):** Sequential approval chain (`AO 1 → AO 2 → ... → AO N`). Each step is assigned exactly one WSO2 user.
+  - **Drafter UAR:** Single user responsible for initiating/drafting UAR certification requests.
+  - **BPO (Business Process Owner) Steps (1..N):** Sequential review/approval chain (`BPO 1 → BPO 2 → ... → BPO N`). Each step is assigned exactly one WSO2 user.
+- **Validation & SoD Rules (Target Production — see `iam-planning/02-requirements/requirement.md`):**
+  - Every position / step user must be a valid WSO2 SCIM user (cannot be empty or legacy placeholder IDs starting with `demo-`).
+  - **Mutual Exclusion / Segregation of Duties (SoD):**
+    - **UAM:** `Drafter UAM` cannot appear in `AO 1..N`, and vice versa (`Drafter UAM ∩ {AO 1..N} = ∅`); no duplicate user across `AO 1..N`.
+    - **UAR:** `Drafter UAR` cannot appear in `BPO 1..N`, and vice versa (`Drafter UAR ∩ {BPO 1..N} = ∅`); no duplicate user across `BPO 1..N`.
+  - Minimum 1 step required for active AO and BPO sequences; UAM and UAR schedules (**Set Waktu**: `QUARTERLY` Q1–Q4 or `MONTHLY`) are configured independently per application.
+  - Interactive controls allow inserting steps (`+`), deleting steps (`×`), and shifting steps left/right (`← Geser kiri` / `Geser kanan →`).
+
+### 4.2. User Access Management (`console/uam`)
+- **Dual Access Mapping Model:**
+  1. **Role-Based Matrix (`Position × Role`):** Cross-references `Position` rows (`public.hr_user.position_code`) against WSO2IS Application `Role` columns (`/scim2/v2/Roles`), displaying unique user counts and CSV export.
+  2. **Direct User-to-Application Mapping (`User ↔ Application`):** Reuses existing `public.iam_user_application_access` (`user_id`, `client_id`, `is_enabled`) to allow direct application-level user deactivation/activation (`USER_APP_STATUS_CHANGE`) **without interrupting or removing `Position` or `Role`**.
+- **Workflow Lifecycle & Hierarchical Return:** `Draft (step 0)` → `Pending` (`AO 1 → ... → AO N`) → final **`Approved`** (basis for manual handover to **IT Telin**; no auto-provisioning in current phase). **Return is strictly step-by-step (`AO N → AO (N-1) → ... → AO 1 → Drafter UAM`)** with mandatory `remarks` — returning at `step > 1` moves back one level (`step - 1`), not directly to Drafter.
+- **Visibility & Schedule Alert (Planned):** Only applications with valid UAM setup appear in UAM; if no request exists for the active Quarterly/Monthly period, display `<Alert severity="info">`.
+
+### 4.3. User Access Review (`console/uar`)
+- **Certification Workflow (Downstream of UAM):** Periodic access review per application pulling baseline data from UAM (`position_role_matrix`), `public.hr_user`, `public.iam_user_application_access` (including `app_access_status`: `ACTIVE`/`INACTIVE`), and WSO2IS Roles.
+- **Item Review & Hierarchical Return:** Reviewers (Drafter UAR / `BPO 1..N`) evaluate items with 12 recommendation options + mandatory justification + NDE reference. Final approval ends at **`Approved`** for manual IT Telin execution. **Return per item is strictly step-by-step (`BPO N → BPO (N-1) → ... → BPO 1 → Drafter UAR`)** with mandatory `remarks`.
+- **Visibility & Schedule Alert (Planned):** Only applications with valid UAR setup appear in UAR; if no campaign exists for the active Quarterly/Monthly period, display `<Alert severity="info">`.
+
+### 4.4. Executive Summary (`console/executive-summary`)
+- **Metrics Dashboard:** Aggregates request counts across UAM and UAR workflows.
+- **Widgets:** My UAM Requests, UAM Approvals, UAR Requests, UAR Approvals, Drafts, Returned, Approved, and Overdue items.
+- **Personalization:** Toggle widget visibility via dialog state and drill down into request detail rows.
+
+---
+
+## 5. Data Models, Storage Schemas & Persistence Layer
+
+### 5.1. Core TypeScript Interfaces (Summary)
+```ts
+export interface PICUser {
+    id: string;
+    userName: string;
+    displayName: string;
+}
+
+export interface ApprovalStep {
+    id: string;
+    userId: string;
+}
+
+export interface PICChange {
+    time: string;
+    oldAO: string;
+    newAO: string;
+    oldBPO: string;
+    newBPO: string;
+    oldAOSteps?: ApprovalStep[];
+    newAOSteps?: ApprovalStep[];
+    oldBPOSteps?: ApprovalStep[];
+    newBPOSteps?: ApprovalStep[];
+    oldDrafterUAM?: string;
+    newDrafterUAM?: string;
+    oldDrafterUAR?: string;
+    newDrafterUAR?: string;
+}
+
+export interface PICAssignment {
+    ao: string;
+    bpo: string;
+    drafterUAM: string;
+    drafterUAR: string;
+    aoSteps: ApprovalStep[];
+    bpoSteps: ApprovalStep[];
+    users: Record<string, PICUser>;
+    history: PICChange[];
+}
+```
+
+### 5.2. Client-Side Storage Map
+- **Storage Key Generator (`features/admin.applications.v1/components/settings/application-pic-model.ts`):**
+  ```ts
+  export const picStorageKey = (tenant: string, applicationId: string, pathname: string): string => {
+      const context = pathname.split("/applications")[0];
+      return `wso2-console:application-pic-demo:v1:${encodeURIComponent(tenant || "carbon.super")}:${encodeURIComponent(context)}:${encodeURIComponent(applicationId)}`;
+  };
+  ```
+- **JSON Payload Schema (`PICAssignment`):**
+  ```json
+  {
+      "ao": "user-uuid-1",
+      "bpo": "user-uuid-2",
+      "drafterUAM": "user-uuid-3",
+      "drafterUAR": "user-uuid-4",
+      "aoSteps": [
+          { "id": "ao-step-1", "userId": "user-uuid-1" }
+      ],
+      "bpoSteps": [
+          { "id": "bpo-step-1", "userId": "user-uuid-2" }
+      ],
+      "users": {
+          "user-uuid-1": {
+              "id": "user-uuid-1",
+              "userName": "john.doe",
+              "displayName": "John Doe"
+          }
+      },
+      "history": [
+          {
+              "time": "2026-11-29T15:30:00.000Z",
+              "oldAO": "",
+              "newAO": "user-uuid-1",
+              "oldBPO": "",
+              "newBPO": "user-uuid-2",
+              "oldAOSteps": [],
+              "newAOSteps": [{ "id": "ao-step-1", "userId": "user-uuid-1" }],
+              "oldBPOSteps": [],
+              "newBPOSteps": [{ "id": "bpo-step-1", "userId": "user-uuid-2" }],
+              "oldDrafterUAM": "",
+              "newDrafterUAM": "user-uuid-3",
+              "oldDrafterUAR": "",
+              "newDrafterUAR": "user-uuid-4"
+          }
+      ]
+  }
+  ```
+
+---
+
+## 6. WSO2IS API Integration & Data Fetching Patterns
+
+- **Application Listing:** `useApplicationList("advancedConfigurations,templateId,clientId,issuer", 100, 0, undefined, true, true)` imported from `@wso2is/admin.applications.v1/api/application`.
+- **User Search / Picker (`ApplicationPICUserPicker`):** Queries WSO2 SCIM 2.0 users endpoint (typically `/scim2/Users?filter=...`) to resolve valid user IDs, `userName`, and `displayName` for assignment steps.
+- **Authentication & Tenant Context:** Automatically leverages the active session Bearer token and tenant domain (`carbon.super` or organization path) managed by the WSO2 Console auth context.
+
+---
+
+## 7. Cross-Feature Data Flow & Relationship Diagram
+
+### 7.1. Data Flow Architecture
+```
+[ WSO2IS SCIM / REST APIs ]
+         │ (GET /scim2/Users, /api/server/v1/applications)
+         ▼
+[ Custom React Pages / Tabs — IAM-Telin ]
+   ├── console/uam (Matrix & Approval Workflow)
+   ├── console/uar (Access Review & Certification)
+   ├── console/executive-summary (KPI Dashboard)
+   └── applications/:id#tab=application-pic (Tab "UAM UAR" — PIC, SoD & Set Waktu)
+         │
+         ├─► React State / Local Context
+         └─► Browser localStorage Adapters (Fase 1 Clickable Prototype):
+               • wso2-console:application-pic-demo:v1:<tenant>:<context>:<appId> (PIC + Set Waktu)
+               • wso2-console:uam-state:v1 (UAM Baselines, Direct User↔App & Requests)
+               • wso2-console:uar-state:v1 (UAR Campaigns, Items & BPO Return History)
+               • wso2-console:exec-summary-prefs:v1 (Widget Personalization)
+```
+
+### 7.2. Module Inter-relationships
+- **Application PIC / Tab UAM UAR (`#tab=application-pic`)** is scoped per application (`applicationId`). While assignments currently persist in `localStorage`, future backend integration should link these AO/BPO approval chains directly to the application's authorization and workflow configuration APIs.
+
+---
+
+## 8. UI/UX & Component Conventions
+
+- **Design System:** Strict adherence to **Oxygen UI** (`@oxygen-ui/react`), **Material-UI (MUI)** `styled` API, and **Semantic UI React** components (`Segment`, `Header`, `Message`, `Form`, `Table`, `Button`) matching native WSO2 Console aesthetics.
+- **Accessibility & Identifiers:** Component identifiers (`data-componentid`) maintained on wrapper elements (e.g., `data-componentid="application-pic"`).
+- **Internationalization (i18n):** Namespace-based keys via `@wso2is/i18n` (or fallback bilingual Indonesian/English labels in custom prototypes).
+
+---
+
+## 9. Referensi Arsitektur Custom Backend API pada WSO2IS v7.3.x
+
+Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL pada Fase 2 (berdampingan dengan `shared_added_table.sql`), terdapat **3 opsi arsitektur resmi** yang kompatibel dengan WSO2 Identity Server v7.3.x:
+
+| Opsi | Pola Arsitektur | Mekanisme Auth & Koneksi DB | Kelebihan & Risiko | Rekomendasi |
+| :--- | :--- | :--- | :--- | :--- |
+| **Opsi 1** | **Custom JAX-RS Webapp (`.war`)** di-deploy langsung ke Embedded Tomcat WSO2IS (`repository/deployment/server/webapps/`) | Autentikasi memakai **WSO2IS OAuth2 Valve** bawaan (`ResourceAccessControl` di `deployment.toml`); koneksi PostgreSQL lewat **JNDI Datasource** di `deployment.toml`. | Latency paling rendah & satu server fisik; namun terikat erat pada lifecycle JVM WSO2IS dan membutuhkan re-verifikasi setiap upgrade/patch WSO2IS. | Opsi alternatif jika tidak ada server middleware terpisah. |
+| **Opsi 2** | **WSO2 Micro Integrator (MI)** sebagai BFF & API Layer | Memvalidasi Bearer JWT token via WSO2IS JWKS / Introspection, mengorkestrasi panggilan SCIM 2.0 (`/scim2/Users`, `/scim2/v2/Roles`) + koneksi JDBC/DSS langsung ke PostgreSQL. | **Zero modifikasi biner WSO2IS**, upgrade-safe, native di ekosistem WSO2, ideal untuk orkestrasi lintas HRIS + WSO2IS + Governance DB. | **Rekomendasi Utama (Primary)** |
+| **Opsi 3** | **Standalone Backend Service** (Spring Boot / NestJS / Go) | Validasi token Console melalui **WSO2IS OAuth2 Introspection (`/oauth2/introspect`)** atau **JWKS (`/oauth2/jwks`)**; akses PostgreSQL langsung via ORM/SQL. | Fleksibilitas penuh untuk logika state machine kompleks (return berjenjang, audit trail, export CSV/Excel, scheduler) dan mudah diuji otomatis. | Rekomendasi kuat bila tim lebih dominan Java/TypeScript dibanding Synapse XML MI. |
+
+---
+
+## 10. Agent Guardrails, Implementation Progress Log & Planning References
+
+- **Progress Log (Single Source of Truth):**
+  - `[DONE] Step 1`: Re-strukturisasi `planning-workflow.md` (Fase 1 = Frontend Clickable Prototype, Fase 2 = Backend API & DB) dan penambahan Referensi Arsitektur Custom Backend API WSO2IS v7.3.x.
+  - `[DONE] Step 2`: Pemasangan ikon sidebar kontekstual berbeda — `ShieldCheckIcon` (grup `UAM & UAR`), `getSidePanelIcons().insights` (Executive Summary), `UserKeyIcon` (UAM), dan `DocumentCheckIcon` (UAR).
+  - `[DONE] Step 3`: Implementasi SoD Mutual Exclusion dua arah (`excludeUserIds` pada `ApplicationPICUserPicker` + `findPICSoDConflict`) dan konfigurasi **Set Waktu** terpisah (`QUARTERLY` Q1–Q4 & `MONTHLY` 1–12) untuk UAM & UAR pada `application-pic.tsx` & `application-pic-model.ts` dengan backward compatibility `picStorageKey`.
+  - `[DONE] Step 4`: Implementasi clickable Modul UAM (`wso2-console:uam-state:v1`): filter aplikasi terkonfigurasi UAM, `<Alert severity="info">` jadwal aktif, Matriks X-Y interaktif (`Position × Role`), Direct User Deactivation tanpa interupsi Position/Role, serta Approval & Return berjenjang (`AO N → ... → AO 1 → Drafter UAM`) + CSV handover IT Telin.
+  - `[DONE] Step 5`: Implementasi clickable Modul UAR (`wso2-console:uar-state:v1`: filter aplikasi terkonfigurasi UAR, `<Alert severity="info">` periode aktif, Populate dari baseline UAM dengan `appAccessStatus: ACTIVE | INACTIVE`, 12 rekomendasi + justifikasi + NDE, Return berjenjang `BPO N → ... → BPO 1 → Drafter UAR`, CSV handover IT Telin) dan penyambungan Executive Summary (`wso2-console:exec-summary-prefs:v1`) ke data live `localStorage` PIC + UAM + UAR. Fase 1 Frontend Clickable Prototype **100% selesai & terverifikasi** (`eslint` 0 error, `tsc --noEmit` 0 error pada file proyek, smoke test 5/5 lulus).
+- **DO'S:**
+  - Preserve `picStorageKey` structure (`wso2-console:application-pic-demo:v1:...`), `PICAssignment` schema, and validation parser (`readPICAssignment`) to prevent breaking user assignments stored in developer/staging browsers.
+  - Retain `#tab=application-pic`, `data-tabid="application-pic"`, `data-componentid="application-pic"`, and Oxygen UI / Semantic UI component styling consistency even though the visible tab/header label is **"UAM UAR"**.
+- **DON'TS:**
+  - Do not modify core WSO2 authentication or routing modules outside of the designated extension points.
+  - Do not hardcode user IDs without fallback handling for deleted/non-existent WSO2 users.
+- **Planning & Architecture Documentation (`iam-planning/`):**
+  - Analysis & Process Flows: [uam-uar-analysis.md](../01-analysis/uam-uar-analysis.md)
+  - Menu-Driven FRS & Reconciled ERD: [requirement.md](../02-requirements/requirement.md)
+  - API Specification (Reuse vs Needed): [api-specification-uam-uar.md](../02-requirements/api-specification-uam-uar.md)
+  - Implementation Checklist: [planning-workflow.md](../03-planning/planning-workflow.md)
+  - Existing Team DB Schema (DO NOT MODIFY): [shared_added_table.sql](../database/existing/shared_added_table.sql)
+  - Proposed Governance DDL: [01_uam_uar_schema.sql](../database/proposed/01_uam_uar_schema.sql)

@@ -32,6 +32,7 @@ import {
     ProgressFlowIcon,
     UserCircleDotIcon,
     UserGroupIcon,
+    UserKeyIcon,
     WebhookIcon
 } from "@oxygen-ui/react-icons";
 import { FeatureAccessConfigInterface } from "@wso2is/access-control";
@@ -110,25 +111,13 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             category: "extensions:manage.sidePanel.categories.userManagement",
             component: lazy(() => import("../pages/executive-summary")),
             exact: true,
-            icon: { icon: getSidePanelIcons().applications },
+            icon: {
+                icon: getSidePanelIcons().insights
+            },
             id: "executive-summary-mockup",
             name: "Executive Summary",
-            order: 28,
+            order: 26,
             path: `${AppConstants.getAdminViewBasePath()}/executive-summary`,
-            protected: true,
-            showOnSidePanel: true
-        },
-        {
-            category: "extensions:manage.sidePanel.categories.userManagement",
-            component: lazy(() => import("../pages/uar")),
-            exact: true,
-            icon: {
-                icon: getSidePanelIcons().applications
-            },
-            id: "uar-mockup",
-            name: "User Access Review",
-            order: 27,
-            path: `${AppConstants.getAdminViewBasePath()}/uar`,
             protected: true,
             showOnSidePanel: true
         },
@@ -137,12 +126,26 @@ export const getAppViewRoutes = (): RouteInterface[] => {
             component: lazy(() => import("../pages/uam")),
             exact: true,
             icon: {
-                icon: getSidePanelIcons().applications
+                icon: <UserKeyIcon className="icon" />
             },
             id: "uam-mockup",
-            name: "User Access Management",
-            order: 28,
+            name: "UAM",
+            order: 27,
             path: `${AppConstants.getAdminViewBasePath()}/uam`,
+            protected: true,
+            showOnSidePanel: true
+        },
+        {
+            category: "extensions:manage.sidePanel.categories.userManagement",
+            component: lazy(() => import("../pages/uar")),
+            exact: true,
+            icon: {
+                icon: <DocumentCheckIcon className="icon" />
+            },
+            id: "uar-mockup",
+            name: "UAR",
+            order: 28,
+            path: `${AppConstants.getAdminViewBasePath()}/uar`,
             protected: true,
             showOnSidePanel: true
         },

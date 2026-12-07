@@ -21,6 +21,7 @@ import OxygenAlert, { AlertProps } from "@oxygen-ui/react/Alert";
 import AppShell from "@oxygen-ui/react/AppShell";
 import Navbar, { NavbarItems } from "@oxygen-ui/react/Navbar";
 import Skeleton from "@oxygen-ui/react/Skeleton";
+import { ShieldCheckIcon } from "@oxygen-ui/react-icons";
 import { FeatureStatus, useCheckFeatureStatus } from "@wso2is/access-control";
 import { getProfileInformation } from "@wso2is/admin.authentication.v1/store";
 import AISparkleIcon from "@wso2is/admin.copilot.v1/components/ai-sparkle-icon";
@@ -90,6 +91,12 @@ import { getAppViewRoutes } from "../configs/routes";
 import "./dashboard-layout.scss";
 
 const ANNOUNCEMENT_STRIP_HEIGHT: number = 48;
+const UAM_UAR_GROUP_ID: string = "uam-uar-governance";
+const UAM_UAR_ROUTE_ORDER: Record<string, number> = {
+    "executive-summary-mockup": 0,
+    "uam-mockup": 1,
+    "uar-mockup": 2
+};
 
 const AnnouncementStrip: typeof OxygenAlert = styled(OxygenAlert)(({ theme }: { theme: Theme }) => ({
     "& .MuiAlert-action": {
@@ -366,8 +373,52 @@ const DashboardLayout: FunctionComponent<RouteComponentProps> = (
 
         let index: number = 0;
         const UNCATEGORIZED: string = "uncategorized";
+        const groupedNavbarRoutes: NavRouteInterface[] = RouteUtils.groupNavbarRoutes(
+            sanitizedRoutes,
+            saasFeatureStatus
+        );
+        const uamUarSubRoutes: NavRouteInterface[] = sortBy(
+            groupedNavbarRoutes
+                .filter((route: NavRouteInterface) => route.id in UAM_UAR_ROUTE_ORDER)
+                .map((route: NavRouteInterface) => ({
+                    ...route,
+                    selected: isRouteActive(route.path)
+                })),
+            (route: NavRouteInterface) => UAM_UAR_ROUTE_ORDER[ route.id ]
+        );
+        const isUamUarActive: boolean = uamUarSubRoutes.some(
+            (subRoute: NavRouteInterface) => Boolean(subRoute.selected)
+        );
+        const navbarRoutes: NavRouteInterface[] = groupedNavbarRoutes.filter(
+            (route: NavRouteInterface) => !(route.id in UAM_UAR_ROUTE_ORDER)
+        );
 
-        for (const route of RouteUtils.groupNavbarRoutes(sanitizedRoutes, saasFeatureStatus)) {
+        if (uamUarSubRoutes.length > 0) {
+            const uamUarGroupRoute: NavRouteInterface = {
+                expanded: isUamUarActive,
+                icon: {
+                    icon: <ShieldCheckIcon className="icon" />
+                },
+                id: UAM_UAR_GROUP_ID,
+                items: uamUarSubRoutes,
+                name: "UAM & UAR",
+                navCategory: {
+                    id: UAM_UAR_GROUP_ID,
+                    order: 2.5
+                },
+                order: 0,
+                showOnSidePanel: true
+            };
+
+            navbarRoutes.push(uamUarGroupRoute);
+        }
+
+        const orderedNavbarRoutes: NavRouteInterface[] = sortBy(
+            navbarRoutes,
+            (route: NavRouteInterface) => route.navCategory?.order ?? Number.MAX_SAFE_INTEGER
+        );
+
+        for (const route of orderedNavbarRoutes) {
             if (route.navCategory) {
                 if (categorizedRoutes[ route.navCategory.id ]) {
                     categorizedRoutes[ route.navCategory.id ].push(route);
@@ -384,8 +435,13 @@ const DashboardLayout: FunctionComponent<RouteComponentProps> = (
         }
 
         return Object.entries(categorizedRoutes).map(
-            ([ _navCategory, routes ]: [ navCategory: string, routes: NavRouteInterface[] ]) => {
+            ([ navCategory, routes ]: [ navCategory: string, routes: NavRouteInterface[] ]) => {
+                const categoryId: string = navCategory === UAM_UAR_GROUP_ID && isUamUarActive
+                    ? `${ UAM_UAR_GROUP_ID }-active`
+                    : navCategory;
+
                 return {
+                    id: categoryId,
                     items: routes.map((route: NavRouteInterface) => {
                         const routeFlag: string = resolveFeatureFlag(route.id, route.featureFlagKey);
 
@@ -417,7 +473,7 @@ const DashboardLayout: FunctionComponent<RouteComponentProps> = (
                                 };
                             }),
                             label: t(route.name),
-                            onClick: () => history.push(route.path),
+                            onClick: route.path ? () => history.push(route.path) : undefined,
                             selected: route.selected ?? isRouteActive(route.path),
                             tag: t(routeFlag)
                         };
@@ -432,8 +488,13 @@ const DashboardLayout: FunctionComponent<RouteComponentProps> = (
      * @param routePath - current route path
      * @returns if the navigation item is active.
      */
-    const isRouteActive = (routePath: string): boolean => {
-        return history.location.pathname === routePath;
+    const isRouteActive = (routePath?: string): boolean => {
+        if (!routePath) {
+            return false;
+        }
+
+        return history.location.pathname === routePath
+            || history.location.pathname.startsWith(`${ routePath }/`);
     };
 
     return (

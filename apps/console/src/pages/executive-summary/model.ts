@@ -1,9 +1,21 @@
-/** Demonstration snapshot only. Counts are not loaded from WSO2 or the UAR mockup. */
+import {
+    ActivePeriodInfoInterface,
+    PICAssignment,
+    getActivePeriodInfo,
+    isUAMConfigured,
+    isUARConfigured,
+    picUserLabel
+} from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
+import { UAMRequest, readUAMStore } from "../uam/model";
+import { ReviewRequestInterface, readUARStore, requestStatus } from "../uar/model";
+
 export type Process = "UAM" | "UAR";
 export type Status = "Draft" | "Pending" | "Returned" | "Approved";
+
 export interface RequestSummary {
     id: string;
     name: string;
+    applicationId: string;
     application: string;
     process: Process;
     year: string;
@@ -16,79 +28,200 @@ export interface RequestSummary {
     returnEvents: number;
     remarks: string;
 }
-export interface Filters {
-    process: string;
-    application: string;
-    year: string;
-    period: string;
-    status: string;
-    overdueOnly: boolean;
-    search: string;
+
+export interface AppComplianceSummaryInterface {
+    applicationId: string;
+    applicationName: string;
+    uamConfigured: boolean;
+    uarConfigured: boolean;
+    uamActivePeriodMissing: boolean;
+    uarActivePeriodMissing: boolean;
+    uamActiveLabel?: string;
+    uarActiveLabel?: string;
+    totalRequests: number;
 }
-export const SNAPSHOT_DATE = "2026-11-04";
-export const STATUSES: Status[] = ["Draft", "Pending", "Returned", "Approved"];
-export const DEFAULT_FILTERS: Filters = {
-    process: "All", application: "All", year: "2026", period: "All", status: "All",
-    overdueOnly: false, search: ""
+
+export const EXEC_PREFS_STORAGE_KEY: string = "wso2-console:exec-summary-prefs:v1";
+
+export const todayJakartaIso = (): string => {
+    const parts: Intl.DateTimeFormatPart[] = new Intl.DateTimeFormat("en-CA", {
+        day: "2-digit",
+        month: "2-digit",
+        timeZone: "Asia/Jakarta",
+        year: "numeric"
+    }).formatToParts(new Date());
+    const y: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "year")?.value || "2026";
+    const m: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "month")?.value || "01";
+    const d: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "day")?.value || "01";
+
+    return `${y}-${m}-${d}`;
 };
-export const REQUESTS: RequestSummary[] = [
-    { id: "UAM-001", name: "Penambahan akses Finance", application: "JULIET", process: "UAM", year: "2026", period: "Q4",
-        status: "Pending", items: 12, drafter: "Andi Pratama", approver: "AO JULIET", due: "2026-11-02", returnEvents: 0, remarks: "Menunggu keputusan AO." },
-    { id: "UAM-002", name: "Perubahan role operasional", application: "JULIET", process: "UAM", year: "2026", period: "Q4",
-        status: "Returned", items: 5, drafter: "Andi Pratama", approver: "AO JULIET", due: "2026-11-06", returnEvents: 2, remarks: "Lengkapi justifikasi perubahan role." },
-    { id: "UAM-003", name: "Akses tim Finance", application: "JULIET", process: "UAM", year: "2026", period: "Q3",
-        status: "Approved", items: 18, drafter: "Andi Pratama", approver: "AO JULIET", due: "2026-09-30", returnEvents: 1, remarks: "Approval UAM selesai." },
-    { id: "UAR-001", name: "Review privileged access", application: "JULIET", process: "UAR", year: "2026", period: "Q4",
-        status: "Pending", items: 30, drafter: "Dina Putri", approver: "BPO JULIET", due: "2026-11-03", returnEvents: 1, remarks: "Menunggu keputusan BPO." },
-    { id: "UAR-002", name: "Sertifikasi akses Finance", application: "JULIET", process: "UAR", year: "2026", period: "Q3",
-        status: "Approved", items: 50, drafter: "Dina Putri", approver: "BPO JULIET", due: "2026-09-30", returnEvents: 0, remarks: "Approval UAR selesai; eksekusi perubahan akses di luar mockup." },
-    { id: "UAR-003", name: "Review akses Operations", application: "JULIET", process: "UAR", year: "2026", period: "Q4",
-        status: "Draft", items: 20, drafter: "Dina Putri", approver: "BPO JULIET", due: "2026-11-15", returnEvents: 0, remarks: "Review oleh Drafter belum diajukan." },
-    { id: "UAM-004", name: "Akses Customer Service", application: "Portal CLS", process: "UAM", year: "2026", period: "Q4",
-        status: "Approved", items: 16, drafter: "Husna", approver: "AO Portal CLS", due: "2026-10-30", returnEvents: 0, remarks: "Approval UAM selesai." },
-    { id: "UAM-005", name: "Pengajuan role reporting", application: "Portal CLS", process: "UAM", year: "2026", period: "Q4",
-        status: "Draft", items: 4, drafter: "Husna", approver: "AO Portal CLS", due: "2026-11-12", returnEvents: 0, remarks: "Menunggu submit Drafter." },
-    { id: "UAR-004", name: "Review akses Customer Service", application: "Portal CLS", process: "UAR", year: "2026", period: "Q4",
-        status: "Returned", items: 24, drafter: "Rizky Saputra", approver: "BPO Portal CLS", due: "2026-11-01", returnEvents: 1, remarks: "Periksa kembali rekomendasi pencabutan akses." },
-    { id: "UAR-005", name: "Review akses reporting", application: "Portal CLS", process: "UAR", year: "2026", period: "Q3",
-        status: "Approved", items: 40, drafter: "Rizky Saputra", approver: "BPO Portal CLS", due: "2026-09-30", returnEvents: 0, remarks: "Approval UAR selesai." },
-    { id: "UAM-006", name: "Akses administrasi konten", application: "Ticast", process: "UAM", year: "2026", period: "Q4",
-        status: "Pending", items: 8, drafter: "Dina Putri", approver: "AO Ticast", due: "2026-11-10", returnEvents: 0, remarks: "Menunggu keputusan AO." },
-    { id: "UAR-006", name: "Review akses konten", application: "Ticast", process: "UAR", year: "2026", period: "Q4",
-        status: "Pending", items: 22, drafter: "Andi Pratama", approver: "BPO Ticast", due: "2026-11-11", returnEvents: 0, remarks: "Menunggu keputusan BPO." }
-];
-export const isOverdue = (request: RequestSummary): boolean => request.status !== "Approved" && request.due < SNAPSHOT_DATE;
+
+export const isOverdue = (request: RequestSummary): boolean =>
+    Boolean(request.due) && request.status !== "Approved" && request.due < todayJakartaIso();
+
 export const activePIC = (request: RequestSummary): string =>
-    request.status === "Approved" ? "—" : request.status === "Pending" ? request.approver : request.drafter;
-export const filterRequests = (requests: RequestSummary[], filters: Filters): RequestSummary[] => {
-    const query = filters.search.trim().toLowerCase();
-    return requests.filter((request) =>
-        (filters.process === "All" || request.process === filters.process) &&
-        (filters.application === "All" || request.application === filters.application) &&
-        (filters.year === "All" || request.year === filters.year) &&
-        (filters.period === "All" || request.period === filters.period) &&
-        (filters.status === "All" || request.status === filters.status) &&
-        (!filters.overdueOnly || isOverdue(request)) &&
-        (!query || [request.id, request.name, request.application, request.drafter, request.approver]
-            .join(" ").toLowerCase().includes(query)));
+    request.status === "Approved" ? "IT Telin (Handover)" : request.status === "Pending" ? request.approver : request.drafter;
+
+export const loadLiveGovernanceSummaries = (
+    configuredApps: { id: string; name: string; pic: PICAssignment }[]
+): { requests: RequestSummary[]; appBreakdown: AppComplianceSummaryInterface[] } => {
+    const uamRequests: UAMRequest[] = readUAMStore().requests;
+    const uarCampaigns: ReviewRequestInterface[] = readUARStore().campaigns;
+    const appById: Map<string, { id: string; name: string; pic: PICAssignment }> = new Map(
+        configuredApps.map((app) => [ app.id, app ])
+    );
+
+    const summaries: RequestSummary[] = [
+        ...uamRequests.map((req: UAMRequest): RequestSummary => {
+            const pic: PICAssignment | undefined = appById.get(req.applicationId)?.pic;
+            const lastEvent = req.history[req.history.length - 1];
+            const currentAoUserId: string | undefined = req.currentStepOrder > 0
+                ? pic?.aoSteps[req.currentStepOrder - 1]?.userId
+                : undefined;
+
+            return {
+                application: req.applicationName,
+                applicationId: req.applicationId,
+                approver: pic && currentAoUserId
+                    ? `AO ${req.currentStepOrder} (${picUserLabel(currentAoUserId, pic.users)})`
+                    : `AO ${Math.max(1, req.currentStepOrder)}`,
+                drafter: pic ? picUserLabel(pic.drafterUAM, pic.users) : "Drafter UAM",
+                due: req.dueDate || "",
+                id: req.id,
+                items: req.requestType === "USER_APP_STATUS_CHANGE" ? 1 : req.positions.length,
+                name: req.name,
+                period: req.reviewPeriod,
+                process: "UAM",
+                remarks: lastEvent?.remarks || lastEvent?.action || "—",
+                returnEvents: req.returnCount,
+                status: req.status,
+                year: req.reviewYear
+            };
+        }),
+        ...uarCampaigns.map((camp: ReviewRequestInterface): RequestSummary => {
+            const pic: PICAssignment | undefined = appById.get(camp.application)?.pic;
+            const lastEvent = camp.history[camp.history.length - 1];
+
+            return {
+                application: camp.applicationName,
+                applicationId: camp.application,
+                approver: pic?.bpoSteps[0]
+                    ? `BPO (${picUserLabel(pic.bpoSteps[0].userId, pic.users)})`
+                    : "BPO",
+                drafter: pic ? picUserLabel(pic.drafterUAR, pic.users) : "Drafter UAR",
+                due: camp.due || "",
+                id: camp.id,
+                items: camp.items.length,
+                name: camp.name,
+                period: camp.period,
+                process: "UAR",
+                remarks: lastEvent?.remarks || lastEvent?.action || "—",
+                returnEvents: camp.returnCount,
+                status: requestStatus(camp),
+                year: camp.year
+            };
+        })
+    ];
+
+    const appBreakdown: AppComplianceSummaryInterface[] = configuredApps.map(
+        (app): AppComplianceSummaryInterface => {
+            const uamOk: boolean = isUAMConfigured(app.pic);
+            const uarOk: boolean = isUARConfigured(app.pic);
+            const uamPeriod: ActivePeriodInfoInterface | null = uamOk ? getActivePeriodInfo(app.pic.uamSchedule) : null;
+            const uarPeriod: ActivePeriodInfoInterface | null = uarOk ? getActivePeriodInfo(app.pic.uarSchedule) : null;
+            const appUam = uamRequests.filter((r: UAMRequest): boolean => r.applicationId === app.id);
+            const appUar = uarCampaigns.filter((c: ReviewRequestInterface): boolean => c.application === app.id);
+
+            return {
+                applicationId: app.id,
+                applicationName: app.name,
+                totalRequests: appUam.length + appUar.length,
+                uamActiveLabel: uamPeriod?.label,
+                uamActivePeriodMissing: Boolean(
+                    uamPeriod?.isScheduledNow &&
+                    !appUam.some((r: UAMRequest) => r.reviewYear === uamPeriod.year && r.reviewPeriod === uamPeriod.period)
+                ),
+                uamConfigured: uamOk,
+                uarActiveLabel: uarPeriod?.label,
+                uarActivePeriodMissing: Boolean(
+                    uarPeriod?.isScheduledNow &&
+                    !appUar.some((c: ReviewRequestInterface) => c.year === uarPeriod.year && c.period === uarPeriod.period)
+                ),
+                uarConfigured: uarOk
+            };
+        }
+    );
+
+    return { appBreakdown, requests: summaries };
 };
-export const summarize = (requests: RequestSummary[]) => {
-    const counts: Record<Status, number> = { Draft: 0, Pending: 0, Returned: 0, Approved: 0 };
-    requests.forEach((request) => { counts[request.status] += 1; });
-    const items = requests.reduce((sum, request) => sum + request.items, 0);
-    const approvedItems = requests.filter((request) => request.status === "Approved")
-        .reduce((sum, request) => sum + request.items, 0);
-    return { total: requests.length, counts, items, approvedItems,
-        overdue: requests.filter(isOverdue).length,
-        returnEvents: requests.reduce((sum, request) => sum + request.returnEvents, 0),
-        completion: requests.length ? Math.round(100 * counts.Approved / requests.length) : 0 };
+
+export const readWidgetPreferences = (count: number): boolean[] => {
+    try {
+        const raw: string | null = window.localStorage.getItem(EXEC_PREFS_STORAGE_KEY);
+
+        if (!raw) {
+            return Array.from({ length: count }, (): boolean => true);
+        }
+        const parsed: unknown = JSON.parse(raw);
+
+        if (Array.isArray(parsed) && parsed.length === count) {
+            return parsed.map((v: unknown): boolean => Boolean(v));
+        }
+    } catch {
+        // Fallback to all enabled
+    }
+
+    return Array.from({ length: count }, (): boolean => true);
 };
+
+export const writeWidgetPreferences = (enabled: boolean[]): void => {
+    window.localStorage.setItem(EXEC_PREFS_STORAGE_KEY, JSON.stringify(enabled));
+};
+
 export const csvForRequests = (requests: RequestSummary[]): string => {
-    const rows: string[][] = [["Request ID", "Nama", "Aplikasi", "Proses", "Tahun", "Periode", "Status", "Item akses",
-        "PIC aktif", "Approver", "Jatuh tempo", "Overdue", "Kejadian return", "Remarks"],
-    ...requests.map((request) => [request.id, request.name, request.application, request.process, request.year,
-        request.period, request.status, String(request.items), activePIC(request), request.approver, request.due,
-        isOverdue(request) ? "Ya" : "Tidak", String(request.returnEvents), request.remarks])];
-    return "\uFEFF" + rows.map((row) => row.map((cell) =>
-        `"${(/^[\s]*[=+@\-]/.test(cell) ? "'" + cell : cell).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const rows: string[][] = [
+        [
+            "Request ID",
+            "Nama",
+            "Aplikasi",
+            "Proses",
+            "Tahun",
+            "Periode",
+            "Status",
+            "Item Akses",
+            "PIC Aktif",
+            "Approver",
+            "Jatuh Tempo",
+            "Overdue",
+            "Kejadian Return",
+            "Remarks"
+        ],
+        ...requests.map((request: RequestSummary): string[] => [
+            request.id,
+            request.name,
+            request.application,
+            request.process,
+            request.year,
+            request.period,
+            request.status,
+            String(request.items),
+            activePIC(request),
+            request.approver,
+            request.due || "—",
+            isOverdue(request) ? "Ya" : "Tidak",
+            String(request.returnEvents),
+            request.remarks
+        ])
+    ];
+
+    return `\uFEFF${rows
+        .map((row: string[]): string =>
+            row
+                .map((cell: string): string =>
+                    `"${(/^[\s]*[=+@-]/.test(cell) ? `'${cell}` : cell).replace(/"/g, "\"\"")}"`
+                )
+                .join(",")
+        )
+        .join("\r\n")}`;
 };
