@@ -6,19 +6,15 @@ import React, { FunctionComponent, ReactElement, useEffect, useState } from "rea
 import { Button, Form, Header, Message, Segment, Table } from "semantic-ui-react";
 import {
     ApprovalStep,
-    GovernanceScheduleInterface,
-    MONTH_OPTIONS,
     PICAssignment,
     PICChange,
     PICPermissionMode,
     PICUser,
-    QUARTER_OPTIONS,
-    ScheduleFrequency,
+    PeriodType,
     assignmentFingerprint,
-    defaultSchedule,
     emptyAssignment,
     findPICSoDConflict,
-    formatScheduleSummary,
+    formatPeriodType,
     getExcludedUserIdsForDrafter,
     getExcludedUserIdsForStep,
     insertApprovalStep,
@@ -74,7 +70,7 @@ interface ApplicationPICProps {
 
 type PositionKey = "drafterUAM" | "drafterUAR";
 type StepsKey = "aoSteps" | "bpoSteps";
-type ScheduleKey = "uamSchedule" | "uarSchedule";
+type PeriodKey = "uamPeriodType" | "uarPeriodType";
 
 const positions: { key: PositionKey; label: string }[] = [
     { key: "drafterUAM", label: "Drafter UAM" },
@@ -143,16 +139,13 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         setNotice("");
     };
 
-    const updateSchedule = (
-        key: ScheduleKey,
-        updater: (schedule: GovernanceScheduleInterface) => GovernanceScheduleInterface
-    ): void => {
+    const updatePeriodType = (key: PeriodKey, periodType: PeriodType): void => {
         if (!canView || !canUpdate || !loaded) {
             return;
         }
         setDraft((current: PICAssignment): PICAssignment => ({
             ...current,
-            [key]: updater(current[key] ?? defaultSchedule("QUARTERLY"))
+            [key]: periodType
         }));
         setNotice("");
     };
@@ -171,7 +164,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         if (!complete) {
             setError(
                 "Lengkapi minimal satu modul (UAM atau UAR): pilih Drafter, minimal satu tahap AO/BPO valid, "
-                + "dan tentukan jadwal aktif beserta periode."
+                + "dan tentukan tipe periode jadwal (Quarterly / Monthly)."
             );
 
             return;
@@ -192,16 +185,16 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                         newBPOSteps: draft.bpoSteps,
                         newDrafterUAM: draft.drafterUAM,
                         newDrafterUAR: draft.drafterUAR,
-                        newUamSchedule: draft.uamSchedule,
-                        newUarSchedule: draft.uarSchedule,
+                        newUamPeriodType: draft.uamPeriodType,
+                        newUarPeriodType: draft.uarPeriodType,
                         oldAO: saved.ao,
                         oldAOSteps: saved.aoSteps,
                         oldBPO: saved.bpo,
                         oldBPOSteps: saved.bpoSteps,
                         oldDrafterUAM: saved.drafterUAM,
                         oldDrafterUAR: saved.drafterUAR,
-                        oldUamSchedule: saved.uamSchedule,
-                        oldUarSchedule: saved.uarSchedule,
+                        oldUamPeriodType: saved.uamPeriodType,
+                        oldUarPeriodType: saved.uarPeriodType,
                         time: new Date().toISOString()
                     },
                     ...saved.history
@@ -211,7 +204,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
             window.localStorage.setItem(storageKey, JSON.stringify(next));
             setSaved(next);
             setDraft(next);
-            setNotice("Mapping & jadwal UAM UAR berhasil disimpan di browser untuk aplikasi ini.");
+            setNotice("Mapping PIC & tipe periode UAM UAR berhasil disimpan di browser untuk aplikasi ini.");
         } catch {
             setError("Gagal menyimpan mapping. Perubahan belum disimpan.");
         }
@@ -252,23 +245,8 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         );
     };
 
-    const renderScheduleConfig = (scheduleKey: ScheduleKey, processLabel: string): ReactElement => {
-        const schedule: GovernanceScheduleInterface = draft[scheduleKey] ?? defaultSchedule("QUARTERLY");
-        const isQuarterly: boolean = schedule.frequency === "QUARTERLY";
-        const periodChoices: { value: string; label: string }[] = isQuarterly
-            ? QUARTER_OPTIONS.map((q: string): { value: string; label: string } => ({ label: q, value: q }))
-            : MONTH_OPTIONS;
-
-        const togglePeriod = (periodValue: string): void => {
-            updateSchedule(scheduleKey, (current: GovernanceScheduleInterface): GovernanceScheduleInterface => {
-                const exists: boolean = current.selectedPeriods.includes(periodValue);
-                const nextPeriods: string[] = exists
-                    ? current.selectedPeriods.filter((item: string): boolean => item !== periodValue)
-                    : [ ...current.selectedPeriods, periodValue ].sort();
-
-                return { ...current, selectedPeriods: nextPeriods };
-            });
-        };
+    const renderPeriodConfig = (periodKey: PeriodKey, processLabel: string): ReactElement => {
+        const periodType: PeriodType = draft[periodKey];
 
         return (
             <Box
@@ -278,103 +256,37 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                     border: "1px solid",
                     borderColor: "divider",
                     borderRadius: 2,
+                    maxWidth: 460,
                     mt: 3,
                     p: 2.5
                 } }
             >
-                <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "space-between", mb: 2 } }>
-                    <Box>
-                        <Typography variant="subtitle1" fontWeight={ 600 }>
-                            Set Waktu / Jadwal Periode { processLabel }
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                            Menentukan periode aktif ({ processLabel }) untuk notifikasi pengingat di halaman { processLabel }.
-                        </Typography>
-                    </Box>
-                    { canUpdate && loaded ? (
-                        <Form.Checkbox
-                            toggle
-                            label={ schedule.isActive ? "Jadwal Aktif" : "Jadwal Nonaktif" }
-                            checked={ schedule.isActive }
-                            onChange={ (_event: React.FormEvent, data: { checked?: boolean }): void =>
-                                updateSchedule(scheduleKey, (current: GovernanceScheduleInterface) => ({
-                                    ...current,
-                                    isActive: Boolean(data.checked)
-                                }))
-                            }
-                        />
-                    ) : (
-                        <Chip
-                            size="small"
-                            color={ schedule.isActive ? "success" : "default" }
-                            label={ formatScheduleSummary(schedule) }
-                        />
-                    ) }
-                </Box>
-                { schedule.isActive && (
-                    <Box sx={ { display: "flex", flexDirection: "column", gap: 2 } }>
-                        <Box sx={ { alignItems: "flex-end", display: "flex", flexWrap: "wrap", gap: 2 } }>
-                            <Form.Select
-                                label="Frekuensi Periode"
-                                disabled={ !canUpdate || !loaded }
-                                value={ schedule.frequency }
-                                options={ [
-                                    { key: "QUARTERLY", text: "Quartal (Q1, Q2, Q3, Q4)", value: "QUARTERLY" },
-                                    { key: "MONTHLY", text: "Monthly (Bulanan Jan–Des)", value: "MONTHLY" }
-                                ] }
-                                onChange={ (_event: React.SyntheticEvent, data: { value?: unknown }): void => {
-                                    const nextFreq: ScheduleFrequency = data.value as ScheduleFrequency;
-
-                                    updateSchedule(scheduleKey, (current: GovernanceScheduleInterface) => ({
-                                        ...defaultSchedule(nextFreq),
-                                        isActive: current.isActive
-                                    }));
-                                } }
-                            />
-                            <Form.Input
-                                label="Batas Hari Jatuh Tempo (1–28)"
-                                type="number"
-                                min={ 1 }
-                                max={ 28 }
-                                disabled={ !canUpdate || !loaded }
-                                value={ schedule.dueDayOfPeriod }
-                                onChange={ (_event: React.ChangeEvent<HTMLInputElement>, data: { value: string }): void => {
-                                    const parsed: number = Math.max(1, Math.min(28, Number(data.value) || 1));
-
-                                    updateSchedule(scheduleKey, (current: GovernanceScheduleInterface) => ({
-                                        ...current,
-                                        dueDayOfPeriod: parsed
-                                    }));
-                                } }
-                            />
-                        </Box>
-                        <Box>
-                            <Typography variant="caption" color="text.secondary" display="block" sx={ { mb: 1 } }>
-                                Pilih periode aktif ({ isQuarterly ? "Quartal" : "Bulan" }):
-                            </Typography>
-                            <Box sx={ { display: "flex", flexWrap: "wrap", gap: 1 } }>
-                                { periodChoices.map((choice: { value: string; label: string }): ReactElement => {
-                                    const active: boolean = schedule.selectedPeriods.includes(choice.value);
-
-                                    return (
-                                        <Chip
-                                            key={ choice.value }
-                                            label={ choice.label }
-                                            color={ active ? "primary" : "default" }
-                                            variant={ active ? "filled" : "outlined" }
-                                            disabled={ !canUpdate || !loaded }
-                                            onClick={ canUpdate && loaded ? (): void => togglePeriod(choice.value) : undefined }
-                                        />
-                                    );
-                                }) }
-                            </Box>
-                            { schedule.selectedPeriods.length === 0 && (
-                                <Typography variant="caption" color="error" display="block" sx={ { mt: 1 } }>
-                                    Pilih minimal satu periode { isQuarterly ? "quartal" : "bulan" }.
-                                </Typography>
-                            ) }
-                        </Box>
-                    </Box>
+                <Typography variant="subtitle1" fontWeight={ 600 } sx={ { mb: 0.5 } }>
+                    Set Waktu — Tipe Periode { processLabel }
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block" sx={ { mb: 2 } }>
+                    Periode aktif dievaluasi otomatis dari kalender berjalan (kuartal berjalan untuk Quarterly, atau
+                    bulan berjalan YYYY-MM untuk Monthly).
+                </Typography>
+                { canUpdate && loaded ? (
+                    <Form.Select
+                        label={ `Tipe Periode ${processLabel}` }
+                        aria-label={ `Tipe Periode ${processLabel}` }
+                        value={ periodType }
+                        options={ [
+                            { key: "QUARTERLY", text: "Quarterly (Quartal)", value: "QUARTERLY" },
+                            { key: "MONTHLY", text: "Monthly (Bulanan)", value: "MONTHLY" }
+                        ] }
+                        onChange={ (_event: React.SyntheticEvent, data: { value?: unknown }): void =>
+                            updatePeriodType(periodKey, data.value as PeriodType)
+                        }
+                    />
+                ) : (
+                    <Form.Input
+                        readOnly
+                        label={ `Tipe Periode ${processLabel}` }
+                        value={ formatPeriodType(periodType) }
+                    />
                 ) }
             </Box>
         );
@@ -389,7 +301,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         drafter: PositionKey,
         key: StepsKey,
         role: string,
-        scheduleKey: ScheduleKey,
+        periodKey: PeriodKey,
         processLabel: string
     ): ReactElement => (
         <Box>
@@ -599,7 +511,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                 SoD aktif: user yang menjadi Drafter tidak dapat dipilih sebagai { role } (dan sebaliknya); tiap tahap
                 unik. Return berjalan mundur satu tingkat ({ role } N → { role } N-1 → ... → Drafter).
             </Typography>
-            { renderScheduleConfig(scheduleKey, processLabel) }
+            { renderPeriodConfig(periodKey, processLabel) }
         </Box>
     );
 
@@ -640,7 +552,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                         Drafter UAM → rangkaian Application Owner (AO 1..N) berurutan. Return mundur satu tingkat
                         (AO N → AO N-1 → ... → AO 1 → Drafter UAM).
                     </p>
-                    { renderApprovalLayout("drafterUAM", "aoSteps", "AO", "uamSchedule", "UAM") }
+                    { renderApprovalLayout("drafterUAM", "aoSteps", "AO", "uamPeriodType", "UAM") }
                 </Segment>
                 <Segment data-componentid="application-pic-uar">
                     <Box sx={ { alignItems: "center", display: "flex", justifyContent: "space-between", mb: 1 } }>
@@ -655,7 +567,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                         Drafter UAR → rangkaian Business Process Owner (BPO 1..N) berurutan. Return mundur satu tingkat
                         (BPO N → BPO N-1 → ... → BPO 1 → Drafter UAR).
                     </p>
-                    { renderApprovalLayout("drafterUAR", "bpoSteps", "BPO", "uarSchedule", "UAR") }
+                    { renderApprovalLayout("drafterUAR", "bpoSteps", "BPO", "uarPeriodType", "UAR") }
                 </Segment>
                 { canUpdate && (
                     <div style={ { marginTop: 20 } }>
@@ -688,10 +600,10 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                                     "Waktu (WIB)",
                                     "Drafter UAM",
                                     "Urutan AO",
-                                    "Jadwal UAM",
+                                    "Periode UAM",
                                     "Drafter UAR",
                                     "Urutan BPO",
-                                    "Jadwal UAR"
+                                    "Periode UAR"
                                 ].map((label: string): ReactElement => (
                                     <Table.HeaderCell key={ label }>
                                         { label }
@@ -724,8 +636,8 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                                             .join(" → ") }
                                     </Table.Cell>
                                     <Table.Cell>
-                                        { formatScheduleSummary(entry.oldUamSchedule) } →{ " " }
-                                        { formatScheduleSummary(entry.newUamSchedule) }
+                                        { formatPeriodType(entry.oldUamPeriodType) } →{ " " }
+                                        { formatPeriodType(entry.newUamPeriodType) }
                                     </Table.Cell>
                                     <Table.Cell>
                                         { picUserLabel(entry.oldDrafterUAR, saved.users) } →{ " " }
@@ -745,8 +657,8 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                                             .join(" → ") }
                                     </Table.Cell>
                                     <Table.Cell>
-                                        { formatScheduleSummary(entry.oldUarSchedule) } →{ " " }
-                                        { formatScheduleSummary(entry.newUarSchedule) }
+                                        { formatPeriodType(entry.oldUarPeriodType) } →{ " " }
+                                        { formatPeriodType(entry.newUarPeriodType) }
                                     </Table.Cell>
                                 </Table.Row>
                             )) }

@@ -11,7 +11,7 @@
 
 ### Menu 1: Application Detail → Tab `UAM UAR`
 - **(a) Nama & Lokasi Menu:** Tab **`UAM UAR`** pada halaman *Application Detail* (`/t/carbon.super/console/applications/:id#tab=application-pic`, komponen `features/admin.applications.v1/components/settings/application-pic.tsx`).
-- **(b) Fungsi Menu:** Pusat konfigurasi tata kelola akses (*governance setup*) tingkat aplikasi untuk menetapkan penanggung jawab (**Drafter UAM**, rantai **Application Owner `AO 1..N`**, **Drafter UAR**, rantai **Business Process Owner `BPO 1..N`**), mengatur jadwal periodik (**Set Waktu** Quarterly `Q1–Q4` / Monthly) secara terpisah untuk UAM dan UAR, serta merekam jejak perubahan konfigurasi PIC & jadwal.
+- **(b) Fungsi Menu:** Pusat konfigurasi tata kelola akses (*governance setup*) tingkat aplikasi untuk menetapkan penanggung jawab (**Drafter UAM**, rantai **Application Owner `AO 1..N`**, **Drafter UAR**, rantai **Business Process Owner `BPO 1..N`**), mengatur tipe periode jadwal (**Set Waktu**: `Quarterly` atau `Monthly` saja) secara terpisah untuk UAM dan UAR, serta merekam jejak perubahan konfigurasi PIC & tipe periode.
 - **(c) Harapan (Expected Outcome):**
   - Setiap aplikasi memiliki struktur penanggung jawab yang bebas konflik kepentingan (*Segregation of Duties*: Drafter tidak pernah bisa menyetujui pengajuannya sendiri, dan tidak ada approver duplikat).
   - Jadwal review UAM dan UAR terukur secara independen per aplikasi sehingga sistem dapat menyaring daftar aplikasi yang siap pakai dan memicu notifikasi otomatis saat periode aktif berjalan.
@@ -43,16 +43,14 @@
   - [ ] Aturan simetris 100% berlaku untuk Drafter UAR ↔ BPO `1..N` dan antar step BPO.
   - [ ] Pengiriman payload langsung ke API yang melanggar SoD ditolak dengan HTTP `400`/`422`.
 
-#### `FRS-M1-03`: Pengaturan Jadwal (`Set Waktu`) Terpisah untuk UAM & UAR *(sebelumnya FR-01)*
+#### `FRS-M1-03`: Pengaturan Tipe Periode (`Set Waktu`) Terpisah untuk UAM & UAR *(sebelumnya FR-01)*
 - **Aturan Bisnis:**
-  1. Masing-masing panel **UAM** dan **UAR** di Tab `UAM UAR` memiliki kontrol **Set Waktu** independen.
-  2. Pilihan frekuensi (*selectable*):
-     - **`QUARTERLY`:** Memilih satu atau lebih kuartal aktif (`Q1`, `Q2`, `Q3`, `Q4`) beserta `due_day_of_period` (hari jatuh tempo dalam periode).
-     - **`MONTHLY`:** Memilih bulan aktif (`1` s.d. `12`) beserta `due_day_of_period` (`1`–`28`).
-  3. Saat mode *read-only* (`!canUpdate`), jadwal tampil tidak dapat diedit namun terbaca jelas.
+  1. Masing-masing panel **UAM** dan **UAR** di Tab `UAM UAR` memiliki **satu kontrol pemilih Tipe Periode** independen: **`QUARTERLY`** (Quartal) atau **`MONTHLY`** (Bulanan).
+  2. **Tidak ada input pemilihan kuartal spesifik (`Q1–Q4`) maupun bulan spesifik (`Januari–Desember`).** Penentuan periode aktif dilakukan otomatis oleh sistem dari tanggal kalender berjalan (`Asia/Jakarta`).
+  3. Saat mode *read-only* (`!canUpdate`), tipe periode tampil tidak dapat diedit namun terbaca jelas.
 - **Acceptance Criteria:**
-  - [ ] Admin dapat mengatur UAM = `MONTHLY` dan UAR = `QUARTERLY` (`Q1–Q4`) secara independen pada aplikasi yang sama.
-  - [ ] Sistem menolak simpan bila frekuensi dipilih namun daftar kuartal/bulan kosong atau batas hari di luar `1..28`.
+  - [x] Admin dapat mengatur `uamPeriodType = MONTHLY` dan `uarPeriodType = QUARTERLY` secara independen pada aplikasi yang sama.
+  - [x] Tidak ada dropdown/selector pilihan kuartal (`Q1–Q4`) maupun bulan (`Jan–Des`) di Tab `UAM UAR`.
 
 #### `FRS-M1-04`: Riwayat Perubahan Konfigurasi PIC & Jadwal
 - **Aturan Bisnis:** Setiap penyimpanan perubahan PIC maupun *Set Waktu* menghasilkan entri immutable pada `pic_config_audit_logs` (sebelumnya `PICChange[]`) berisi `old_snapshot`, `new_snapshot`, pelaku, dan waktu WIB, serta menggunakan *optimistic locking* (`version`).
@@ -93,15 +91,21 @@
   - [ ] Aplikasi baru WSO2IS tanpa konfigurasi UAM di Tab `UAM UAR` tidak muncul pada daftar aplikasi UAM.
   - [ ] Aplikasi yang hanya dikonfigurasi UAR tidak muncul pada daftar aplikasi UAM.
 
-#### `FRS-M3-02`: Notifikasi `<Alert severity="info">` Berbasis Jadwal Aktif UAM *(sebelumnya FR-05)*
-- **Aturan Bisnis:** Pada halaman detail aplikasi UAM, sistem mengevaluasi jadwal aktif UAM (`QUARTERLY` Q1–Q4 atau `MONTHLY` 1–12 pada zona waktu `Asia/Jakarta`). Jika periode aktif berjalan belum memiliki satu pun `uam_request` pada `(review_year, review_period)` tersebut, tampilkan `<Alert severity="info">` di bagian atas detail aplikasi (menyebutkan periode aktif & batas waktu). Alert hilang otomatis begitu pengajuan periode aktif dibuat.
+#### `FRS-M3-02`: Notifikasi `<Alert severity="info">` Berbasis Periode Kalender Berjalan UAM *(sebelumnya FR-05)*
+- **Aturan Bisnis:** Pada halaman detail aplikasi UAM, sistem menghitung periode aktif secara otomatis dari tanggal berjalan sistem (*current date*, zona waktu `Asia/Jakarta`) berdasarkan `uam_period_type`:
+  - Jika `uam_period_type = QUARTERLY`: mengecek apakah sudah ada `uam_request` pada **kuartal berjalan saat ini** (`Q1`/`Q2`/`Q3`/`Q4` pada tahun berjalan).
+  - Jika `uam_period_type = MONTHLY`: mengecek apakah sudah ada `uam_request` pada **bulan berjalan saat ini** (`YYYY-MM`).
+  - Jika belum ada pengajuan pada periode berjalan tersebut, tampilkan `<Alert severity="info">` di bagian atas detail aplikasi. Alert hilang otomatis begitu pengajuan periode berjalan dibuat.
 - **Acceptance Criteria:**
-  - [ ] `<Alert severity="info">` tampil untuk mode `QUARTERLY` maupun `MONTHLY` bila belum ada tiket UAM pada periode berjalan, dan otomatis hilang setelah tiket dibuat.
+  - [x] `<Alert severity="info">` tampil untuk mode `QUARTERLY` maupun `MONTHLY` bila belum ada tiket UAM pada periode kalender berjalan, dan otomatis hilang setelah tiket dibuat.
 
-#### `FRS-M3-03`: Tabel Matriks X-Y (`Position` × `Role`) pada Detail Aplikasi UAM *(sebelumnya FR-04)*
-- **Aturan Bisnis:** Menampilkan **Tabel Matriks X-Y** dengan sumbu Y (baris) = `Position` dari `public.hr_user` / `position_role_matrix` dan sumbu X (kolom) = Application Roles resmi dari WSO2IS (`/scim2/v2/Roles?filter=audience.value eq {appId}`), beserta jumlah user unik per sel dan ekspor CSV aman (*CSV-injection sanitized*).
+#### `FRS-M3-03`: Tabel Matriks X-Y Boolean (`Position` × `Role`) pada Detail Aplikasi UAM *(sebelumnya FR-04)*
+- **Aturan Bisnis:** Menampilkan **Tabel Matriks X-Y RBAC** dengan sumbu Y (baris) = `Position` dari `public.hr_user` / `position_role_matrix` (beserta badge metadata *read-only* `userCount` per Position) dan sumbu X (kolom) = Application Roles resmi dari WSO2IS (`useGetApplication` + `useGetRolesList`). Setiap sel matriks adalah **status boolean (`Granted` / `Not Granted`)** yang diatur melalui kontrol **Checkbox** (bukan stepper angka `- / +`):
+  1. Centang sel yang sebelumnya tidak tercentang menghasilkan item perubahan **`GRANT`** (`Ditambahkan`).
+  2. Hapus centang sel yang sebelumnya tercentang menghasilkan item perubahan **`REVOKE`** (`Dicabut`).
+  3. Sel yang tidak berubah tetap berstatus `UNCHANGED`; saat tiket masuk ke **AO `1..N`**, sistem menyorot perubahan `Ditambahkan` / `Dicabut` terhadap baseline dan mendukung ekspor CSV aman (*CSV-injection sanitized*).
 - **Acceptance Criteria:**
-  - [ ] Detail aplikasi UAM menampilkan Matriks X-Y dengan kolom Position *sticky*, horizontal scroll, dan fitur unduh CSV.
+  - [x] Detail aplikasi UAM menampilkan Matriks X-Y boolean dengan Checkbox, badge *read-only* jumlah user pada kolom Position, indikator diff `Ditambahkan` / `Dicabut` untuk review AO `1..N`, dan fitur unduh CSV.
 
 #### `FRS-M3-04`: Direct `User ↔ Application` Mapping & Direct User Deactivation *(sebelumnya FR-06)*
 - **Aturan Bisnis:**
@@ -141,10 +145,10 @@
 - **Acceptance Criteria:**
   - [ ] Aplikasi tanpa konfigurasi UAR di Tab `UAM UAR` tidak muncul pada daftar aplikasi UAR.
 
-#### `FRS-M4-02`: Notifikasi `<Alert severity="info">` Berbasis Jadwal Aktif UAR *(sebelumnya FR-05)*
-- **Aturan Bisnis:** Pada halaman detail aplikasi UAR, jika periode aktif UAR (`QUARTERLY` Q1–Q4 atau `MONTHLY` 1–12) belum memiliki satu pun `uar_campaign` pada `(review_year, review_period)` berjalan, tampilkan `<Alert severity="info">` di bagian atas detail aplikasi. Alert otomatis hilang setelah campaign periode aktif dibuat.
+#### `FRS-M4-02`: Notifikasi `<Alert severity="info">` Berbasis Periode Kalender Berjalan UAR *(sebelumnya FR-05)*
+- **Aturan Bisnis:** Pada halaman detail aplikasi UAR, sistem menghitung periode aktif otomatis dari tanggal berjalan sistem (`Asia/Jakarta`) berdasarkan `uar_period_type`: kuartal berjalan (`Q1..Q4` + tahun berjalan) untuk `QUARTERLY` atau bulan berjalan (`YYYY-MM`) untuk `MONTHLY`. Jika belum ada satu pun `uar_campaign` pada periode berjalan tersebut, tampilkan `<Alert severity="info">` di bagian atas detail aplikasi. Alert otomatis hilang setelah campaign periode berjalan dibuat.
 - **Acceptance Criteria:**
-  - [ ] `<Alert severity="info">` muncul saat belum ada campaign UAR pada periode aktif (Quarterly maupun Monthly) dan hilang setelah campaign dibuat.
+  - [x] `<Alert severity="info">` muncul saat belum ada campaign UAR pada periode kalender berjalan (`QUARTERLY` maupun `MONTHLY`) dan hilang setelah campaign dibuat.
 
 #### `FRS-M4-03`: Inisiasi Campaign & Populate Baseline Lanjutan dari UAM
 - **Aturan Bisnis:** Drafter UAR membuat campaign (`name`, `review_year`, `review_period`, `due_date`, `nde_number`) dan menjalankan *Populate* yang menarik gabungan data: baseline UAM (`position_role_matrix` & `baseline_uam_request_id`), `public.hr_user` (`nik`, `position_code`, `position_effective_date`, `retirement_date`), `public.iam_user_application_access` (mengisi `app_access_status = 'ACTIVE' | 'INACTIVE'`), dan WSO2IS Roles (`/scim2/v2/Roles`).
@@ -180,7 +184,7 @@
   - [ ] Mengklik tiap widget membuka dialog/daftar detail tiket yang sesuai dengan kategori dan peran user login.
 
 #### `FRS-M5-02`: Tracking Periode Aktif, Overdue & Breakdown per Aplikasi
-- **Aturan Bisnis:** Menampilkan kartu *"My Application Account"* dengan ringkasan jumlah tiket UAM/UAR, jumlah antrean persetujuan, status periode aktif (*Belum Diajukan* vs *Sudah Diajukan* sesuai `application_governance_schedule`), dan indikator *overdue* (`due_date < CURRENT_DATE` dan `status <> 'Approved'`).
+- **Aturan Bisnis:** Menampilkan kartu *"My Application Account"* dengan ringkasan jumlah tiket UAM/UAR, jumlah antrean persetujuan, status periode kalender berjalan (*Belum Diajukan* vs *Sudah Diajukan* sesuai `uam_period_type` & `uar_period_type` pada `application_pic_config`), dan indikator *overdue* (`due_date < CURRENT_DATE` dan `status <> 'Approved'`).
 - **Acceptance Criteria:**
   - [ ] Aplikasi yang belum memiliki request pada periode aktif (Quarterly/Monthly) terdeteksi konsisten dengan `<Alert severity="info">` di UAM/UAR.
 
@@ -213,14 +217,14 @@ Inspeksi langsung terhadap [shared_added_table.sql](../database/existing/shared_
 | Area Kebutuhan | Tercover di `shared_added_table.sql`? | Gap & Solusi Desain pada Tabel Baru |
 | :--- | :---: | :--- |
 | **Konfigurasi PIC + Validasi SoD Mutual Exclusion (`FRS-M1-01`, `FRS-M1-02`)** | Tidak | `application_pic_config`, `pic_approval_steps` (dengan **`UNIQUE (pic_config_id, workflow_type, approver_user_id)`** untuk mencegah duplikat approver antar step + validasi API mencegah irisan Drafter vs AO/BPO), dan `pic_config_audit_logs`. |
-| **Set Waktu Terpisah UAM & UAR (`FRS-M1-03`, `FRS-M3-02`, `FRS-M4-02`)** | Tidak | Tabel **`application_governance_schedule`** (1 baris per `pic_config_id` + `process_type` `'UAM'`/`'UAR'`, `QUARTERLY` Q1–Q4 atau `MONTHLY` 1–12). |
+| **Set Waktu Terpisah UAM & UAR (`FRS-M1-03`, `FRS-M3-02`, `FRS-M4-02`)** | Tidak | Kolom **`uam_period_type`** & **`uar_period_type`** (`'QUARTERLY' | 'MONTHLY'`) langsung pada **`application_pic_config`** — tanpa kolom `selected_quarter`/`selected_month`/`selected_periods`; periode aktif dihitung otomatis dari tanggal kalender berjalan. |
 | **Matriks X-Y `Position × Role` (`FRS-M3-03`)** | Parsial | Tabel **`position_role_matrix`** memetakan `(tenant_domain, wso2_app_id, position_code, wso2_role_id)`. |
 | **Direct User-App Deactivation & History (`FRS-M3-04`)** | Parsial (`iam_user_application_access` menyimpan switch live) | Reuse `public.iam_user_application_access` + tabel **`user_application_status_logs`** + `uam_request_items` nullable `position_code`/`wso2_role_id` dengan `CHECK` isolasi. |
 | **Hierarchical Return Tracking `step - 1` (`FRS-M3-05`, `FRS-M4-04`)** | Tidak | Kolom **`returned_from_step`** & **`returned_to_step`** pada `uam_request`, `uam_approval_logs`, `uar_review_item`, dan `uar_approval_logs` (dengan DB `CHECK`: bila `action = 'RETURN'`, maka `returned_from_step >= 1 AND returned_to_step = returned_from_step - 1`). |
 
 ---
 
-### 2.3. Diagram ERD Lengkap (WSO2IS API + Existing `shared_added_table.sql` + 12 New Tables)
+### 2.3. Diagram ERD Lengkap (WSO2IS API + Existing `shared_added_table.sql` + 11 New Tables)
 
 ```mermaid
 erDiagram
@@ -291,24 +295,16 @@ erDiagram
         text operation "INSERT / UPDATE / DELETE"
     }
 
-    %% (C) 12 TABEL BARU USULAN (NEW GOVERNANCE TABLES)
+    %% (C) 11 TABEL BARU USULAN (NEW GOVERNANCE TABLES)
     APPLICATION_PIC_CONFIG {
         uuid id PK "NEW"
         varchar tenant_domain "Default carbon.super"
         varchar wso2_app_id "UNIQUE per tenant_domain"
         varchar drafter_uam_user_id "SoD: tidak boleh ada di AO steps"
         varchar drafter_uar_user_id "SoD: tidak boleh ada di BPO steps"
+        varchar uam_period_type "QUARTERLY atau MONTHLY (FRS-M1-03)"
+        varchar uar_period_type "QUARTERLY atau MONTHLY (FRS-M1-03)"
         int version "Optimistic locking"
-    }
-
-    APPLICATION_GOVERNANCE_SCHEDULE {
-        uuid id PK "NEW - FRS-M1-03"
-        uuid pic_config_id FK "Ref APPLICATION_PIC_CONFIG"
-        varchar process_type "UAM atau UAR"
-        varchar frequency "QUARTERLY atau MONTHLY"
-        jsonb selected_periods "[Q1..Q4] atau [1..12]"
-        int due_day_of_period "1..28"
-        boolean is_active "Aktif/Nonaktif"
     }
 
     PIC_APPROVAL_STEPS {
@@ -334,7 +330,7 @@ erDiagram
         varchar wso2_app_id "Ref WSO2_APPLICATION_REF"
         varchar position_code "Ref HR_USER.position_code"
         varchar wso2_role_id "Ref WSO2_ROLE_REF"
-        boolean is_active "Status Mapping"
+        boolean is_active "Boolean Granted(true)/Not Granted(false)"
     }
 
     UAM_REQUEST {
@@ -450,9 +446,8 @@ erDiagram
     HR_USER ||--o{ POSITION_ROLE_MATRIX : "position_code"
     WSO2_ROLE_REF ||--o{ POSITION_ROLE_MATRIX : "wso2_role_id"
 
-    APPLICATION_PIC_CONFIG ||--o{ APPLICATION_GOVERNANCE_SCHEDULE : "jadwal UAM & UAR"
     APPLICATION_PIC_CONFIG ||--|{ PIC_APPROVAL_STEPS : "AO 1..N & BPO 1..N (SoD)"
-    APPLICATION_PIC_CONFIG ||--o{ PIC_CONFIG_AUDIT_LOGS : "riwayat PIC & jadwal"
+    APPLICATION_PIC_CONFIG ||--o{ PIC_CONFIG_AUDIT_LOGS : "riwayat PIC & tipe periode"
     APPLICATION_PIC_CONFIG ||--o{ UAM_REQUEST : "rantai AO"
     APPLICATION_PIC_CONFIG ||--o{ UAR_CAMPAIGN : "rantai BPO"
 
@@ -525,27 +520,18 @@ erDiagram
 
 ---
 
-#### B. 12 Tabel Baru Usulan (*New Governance Tables*)
+#### B. 11 Tabel Baru Usulan (*New Governance Tables*)
 
-##### 7. `application_pic_config` — *[New Table]*
-- **Kegunaan:** Konfigurasi Drafter UAM & Drafter UAR per aplikasi (`tenant_domain`, `wso2_app_id`), independen per proses. Aturan SoD `FRS-M1-02` memastikan `drafter_uam_user_id` tidak ada di `pic_approval_steps(AO)` dan `drafter_uar_user_id` tidak ada di `pic_approval_steps(BPO)`.
+##### 7. `application_pic_config` — *[New Table — FRS-M1-01, FRS-M1-03]*
+- **Kegunaan:** Konfigurasi Drafter UAM, Drafter UAR, serta tipe periode jadwal (`uam_period_type` & `uar_period_type`: `'QUARTERLY' | 'MONTHLY'`) per aplikasi (`tenant_domain`, `wso2_app_id`). Tanpa kolom pilihan kuartal/bulan spesifik — periode aktif dievaluasi otomatis dari kalender berjalan. Aturan SoD `FRS-M1-02` memastikan `drafter_uam_user_id` tidak ada di `pic_approval_steps(AO)` dan `drafter_uar_user_id` tidak ada di `pic_approval_steps(BPO)`.
 - **Contoh Data:**
 
-| id | tenant_domain | wso2_app_id | drafter_uam_user_id | drafter_uar_user_id | version |
-| :--- | :--- | :--- | :--- | :--- | :-: |
-| cfg-001 | carbon.super | app-juliet-01 | u-wso2-901234 | u-wso2-901567 | 2 |
-| cfg-002 | carbon.super | app-cls-02 | u-wso2-902001 | `null` | 1 |
+| id | tenant_domain | wso2_app_id | drafter_uam_user_id | drafter_uar_user_id | uam_period_type | uar_period_type | version |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :-: |
+| cfg-001 | carbon.super | app-juliet-01 | u-wso2-901234 | u-wso2-901567 | MONTHLY | QUARTERLY | 2 |
+| cfg-002 | carbon.super | app-cls-02 | u-wso2-902001 | `null` | QUARTERLY | QUARTERLY | 1 |
 
-##### 8. `application_governance_schedule` — *[New Table — FRS-M1-03]*
-- **Kegunaan:** Konfigurasi **Set Waktu** terpisah untuk `UAM` dan `UAR` (`QUARTERLY` Q1–Q4 atau `MONTHLY` 1–12).
-- **Contoh Data:**
-
-| id | pic_config_id | process_type | frequency | selected_periods | due_day_of_period | is_active |
-| :--- | :--- | :--- | :--- | :--- | :-: | :-: |
-| sch-001 | cfg-001 | UAM | MONTHLY | `[1,2,3,4,5,6,7,8,9,10,11,12]` | 25 | true |
-| sch-002 | cfg-001 | UAR | QUARTERLY | `["Q1","Q2","Q3","Q4"]` | 15 | true |
-
-##### 9. `pic_approval_steps` — *[New Table — FRS-M1-02 SoD]*
+##### 8. `pic_approval_steps` — *[New Table — FRS-M1-02 SoD]*
 - **Kegunaan:** Rantai berjenjang **Application Owner (`AO 1..N`)** & **Business Process Owner (`BPO 1..N`)**. Dilengkapi `UNIQUE (pic_config_id, workflow_type, step_order)` dan **`UNIQUE (pic_config_id, workflow_type, approver_user_id)`** agar tidak ada approver duplikat antar step.
 - **Contoh Data:**
 
@@ -556,16 +542,16 @@ erDiagram
 | stp-003 | cfg-001 | BPO | 1 | u-wso2-bpo1 *(≠ drafter_uar)* |
 | stp-004 | cfg-001 | BPO | 2 | u-wso2-bpo2 *(≠ drafter_uar, ≠ bpo1)* |
 
-##### 10. `pic_config_audit_logs` — *[New Table]*
-- **Kegunaan:** Audit trail perubahan PIC & jadwal pada Tab `UAM UAR`.
+##### 9. `pic_config_audit_logs` — *[New Table]*
+- **Kegunaan:** Audit trail perubahan PIC & tipe periode pada Tab `UAM UAR`.
 - **Contoh Data:**
 
 | id | pic_config_id | changed_by_user_id | old_snapshot | new_snapshot | changed_at |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| log-p1 | cfg-001 | u-admin-01 | `{"uarSchedule":null}` | `{"uarSchedule":{"frequency":"QUARTERLY","selectedPeriods":["Q1","Q2","Q3","Q4"]}}` | 2026-12-01T08:30:00Z |
+| log-p1 | cfg-001 | u-admin-01 | `{"uamPeriodType":"QUARTERLY","uarPeriodType":"QUARTERLY"}` | `{"uamPeriodType":"MONTHLY","uarPeriodType":"QUARTERLY"}` | 2026-12-01T08:30:00Z |
 
 ##### 11. `position_role_matrix` — *[New Table — FRS-M3-03]*
-- **Kegunaan:** Baseline Matriks X-Y `Position (hr_user.position_code)` × `Role (WSO2IS Application Role)` per aplikasi.
+- **Kegunaan:** Baseline Matriks X-Y boolean (`Granted` = `is_active = true` / `Not Granted` = `false`) antara `Position (hr_user.position_code)` × `Role (WSO2IS Application Role)` per aplikasi.
 - **Contoh Data:**
 
 | id | wso2_app_id | position_code | position_name_snapshot | wso2_role_id | role_name_snapshot | is_active |
@@ -582,13 +568,13 @@ erDiagram
 | uam-01 | UAM-2026-12-001 | MATRIX_REVIEW | 2026 | 12 | Approved | 2 | 2 | `null` | `null` | 1 |
 | uam-02 | UAM-2026-12-002 | USER_APP_STATUS_CHANGE | 2026 | 12 | Returned | 1 | 2 | 2 | 1 | 1 |
 
-##### 13. `uam_request_items` — *[New Table — FRS-M3-04]*
-- **Kegunaan:** Detail item tiket UAM (`MATRIX_CELL`, `USER_ROLE_CHANGE`, `USER_APP_STATUS`). Untuk `USER_APP_STATUS`, `position_code` & `wso2_role_id` wajib `NULL`.
+##### 13. `uam_request_items` — *[New Table — FRS-M3-03 & FRS-M3-04]*
+- **Kegunaan:** Detail item perubahan tiket UAM (`MATRIX_CELL` dengan aksi `GRANT` / `REVOKE` untuk perubahan centang boolean, `USER_ROLE_CHANGE`, atau `USER_APP_STATUS`). Untuk `USER_APP_STATUS`, `position_code` & `wso2_role_id` wajib `NULL`.
 - **Contoh Data:**
 
 | id | uam_request_id | item_type | position_code | target_user_id | wso2_role_id | change_action | effective_date | reason |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| uami-1 | uam-01 | MATRIX_CELL | POS-101 | `null` | role-juliet-viewer | SNAPSHOT | `null` | `null` |
+| uami-1 | uam-01 | MATRIX_CELL | POS-101 | `null` | role-juliet-editor | GRANT | `null` | Penambahan hak akses Editor untuk Finance Analyst |
 | uami-2 | uam-02 | USER_APP_STATUS | `null` | u-wso2-901567 | `null` | DEACTIVATE_APP_USER | 2026-12-06 | Cuti panjang 3 bulan; Position & Role tetap utuh |
 
 ##### 14. `uam_approval_logs` — *[New Table — Skenario Return Berjenjang `AO 2 → AO 1 → AO 2`]*
@@ -599,8 +585,8 @@ erDiagram
 | :--- | :--- | :-: | :--- | :--- | :--- | :--- | :--- | :-: | :-: | :--- | :--- |
 | uaml-1 | uam-01 | 0 | u-wso2-901234 | DRAFTER_UAM | SUBMIT | Draft | Pending | `null` | `null` | Pengajuan matriks Desember | 2026-12-03T03:00:00Z |
 | uaml-2 | uam-01 | 1 | u-wso2-ao1 | AO | APPROVE | Pending | Pending | `null` | `null` | Diverifikasi AO 1 | 2026-12-03T05:00:00Z |
-| uaml-3 | uam-01 | 2 | u-wso2-ao2 | AO | **RETURN** | Pending | **Returned** | **2** | **1** | **Mohon klarifikasi jumlah user Editor POS-101 di AO 1** | 2026-12-03T07:00:00Z |
-| uaml-4 | uam-01 | 1 | u-wso2-ao1 | AO | APPROVE | Returned | Pending | `null` | `null` | Sudah dikonfirmasi sesuai kuota tim, diteruskan kembali ke AO 2 | 2026-12-03T09:15:00Z |
+| uaml-3 | uam-01 | 2 | u-wso2-ao2 | AO | **RETURN** | Pending | **Returned** | **2** | **1** | **Mohon klarifikasi pemberian (GRANT) role Editor pada POS-101 di AO 1** | 2026-12-03T07:00:00Z |
+| uaml-4 | uam-01 | 1 | u-wso2-ao1 | AO | APPROVE | Returned | Pending | `null` | `null` | Sudah dikonfirmasi sesuai matriks kewenangan, diteruskan kembali ke AO 2 | 2026-12-03T09:15:00Z |
 | uaml-5 | uam-01 | 2 | u-wso2-ao2 | AO | APPROVE | Pending | **Approved** | `null` | `null` | Final approved untuk handover IT Telin | 2026-12-04T02:00:00Z |
 
 ##### 15. `user_application_status_logs` — *[New Table — FRS-M3-04 Audit Direct User ↔ Application]*

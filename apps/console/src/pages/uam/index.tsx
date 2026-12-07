@@ -1,6 +1,7 @@
 import Alert from "@oxygen-ui/react/Alert";
 import Box from "@oxygen-ui/react/Box";
 import Button from "@oxygen-ui/react/Button";
+import Checkbox from "@oxygen-ui/react/Checkbox";
 import Chip from "@oxygen-ui/react/Chip";
 import Dialog from "@oxygen-ui/react/Dialog";
 import DialogActions from "@oxygen-ui/react/DialogActions";
@@ -16,21 +17,24 @@ import TableRow from "@oxygen-ui/react/TableRow";
 import TextField from "@oxygen-ui/react/TextField";
 import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
+import { useGetApplication } from "@wso2is/admin.applications.v1/api/use-get-application";
 import {
     ActivePeriodInfoInterface,
     ApprovalStep,
     PICAssignment,
-    formatScheduleSummary,
+    formatPeriodType,
     getActivePeriodInfo,
     isUAMConfigured,
+    matchesActivePeriod,
     picStorageKey,
     picUserLabel,
     readPICAssignment
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { ApplicationListItemInterface } from "@wso2is/admin.applications.v1/models/application";
 import { AppState } from "@wso2is/admin.core.v1/store";
-import useGetApplicationRolesByAudience from "@wso2is/admin.roles.v2/api/use-get-application-roles-by-audience";
+import useGetRolesList from "@wso2is/admin.roles.v2/api/use-get-roles-list";
 import { RoleAudienceTypes } from "@wso2is/admin.roles.v2/constants/role-constants";
+import { BasicRoleInterface } from "@wso2is/admin.roles.v2/models/roles";
 import { RolesInterface } from "@wso2is/core/models";
 import React, { ChangeEvent, FunctionComponent, ReactElement, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
@@ -38,13 +42,18 @@ import {
     AppUserMappingInterface,
     ApprovalEvent,
     DirectUserActionType,
+    MatrixChangeItemInterface,
+    MatrixDiffStatus,
+    MatrixMapping,
     Position,
     Role,
     UAMAppBaselineInterface,
     UAMRequest,
     UAMStoreInterface,
     applyUAMAction,
+    computeMatrixChanges,
     ensureAppBaseline,
+    getCellDiff,
     readUAMStore,
     uamRequestCsv,
     writeUAMStore
@@ -90,7 +99,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     const [ requestId, setRequestId ] = useState<string>("");
     const [ creatingMatrix, setCreatingMatrix ] = useState<boolean>(false);
     const [ requestName, setRequestName ] = useState<string>("");
-    const [ draftCounts, setDraftCounts ] = useState<Record<string, Record<string, number>>>({});
+    const [ draftMatrix, setDraftMatrix ] = useState<MatrixMapping>({});
     const [ remarks, setRemarks ] = useState<string>("");
     const [ notice, setNotice ] = useState<string>("");
     const [ userActionTarget, setUserActionTarget ] = useState<AppUserMappingInterface | null>(null);
@@ -108,24 +117,54 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         true
     );
 
-    const { data: appRolesData } = useGetApplicationRolesByAudience(
-        RoleAudienceTypes.APPLICATION,
-        appId,
-        "",
-        "",
-        "",
+    const {
+        data: appDetail,
+        isLoading: isAppDetailLoading,
+        error: appDetailError
+    } = useGetApplication(appId, Boolean(appId));
+
+    const allowedAudience: RoleAudienceTypes =
+        appDetail?.associatedRoles?.allowedAudience ?? RoleAudienceTypes.APPLICATION;
+
+    const shouldFetchAppAudienceRoles: boolean =
+        Boolean(appId) && !isAppDetailLoading && allowedAudience === RoleAudienceTypes.APPLICATION;
+
+    const {
+        data: appRolesData,
+        isLoading: isAppRolesLoading,
+        error: appRolesError
+    } = useGetRolesList(
         100,
-        undefined,
-        Boolean(appId)
+        1,
+        appId ? `audience.value eq ${appId}` : undefined,
+        "users,groups,permissions,associatedApplications",
+        shouldFetchAppAudienceRoles
     );
 
-    const wso2Roles: Role[] = useMemo((): Role[] => {
-        const raw: RolesInterface[] = (appRolesData as { Resources?: RolesInterface[] } | undefined)?.Resources ?? [];
+    const isRolesLoading: boolean =
+        Boolean(appId) && (isAppDetailLoading || (shouldFetchAppAudienceRoles && isAppRolesLoading));
+    const rolesError: unknown = appDetailError || (shouldFetchAppAudienceRoles ? appRolesError : null);
 
-        return raw
+    // Single Source of Truth for X-axis columns: strictly live WSO2IS roles (APPLICATION or ORGANIZATION audience)
+    const liveRoles: Role[] = useMemo((): Role[] => {
+        if (!appId || isRolesLoading) {
+            return [];
+        }
+
+        const associated: Role[] = (appDetail?.associatedRoles?.roles ?? [])
+            .filter((role: BasicRoleInterface): boolean => Boolean(role.id))
+            .map((role: BasicRoleInterface): Role => ({ id: role.id, name: role.name || role.id }));
+
+        if (allowedAudience === RoleAudienceTypes.ORGANIZATION) {
+            return associated;
+        }
+
+        const scimRoles: Role[] = (appRolesData?.Resources ?? [])
             .filter((role: RolesInterface): boolean => Boolean(role.id) && Boolean(role.displayName))
             .map((role: RolesInterface): Role => ({ id: role.id, name: role.displayName }));
-    }, [ appRolesData ]);
+
+        return scimRoles.length > 0 ? scimRoles : associated;
+    }, [ allowedAudience, appDetail, appId, appRolesData, isRolesLoading ]);
 
     // FR-03 / FRS-M3-01: Filter strictly to applications configured for UAM in Tab UAM UAR
     const configuredApps: ConfiguredUAMAppInterface[] = useMemo((): ConfiguredUAMAppInterface[] => {
@@ -171,11 +210,11 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     };
 
     useEffect((): void => {
-        if (!selectedApp) {
+        if (!selectedApp || isRolesLoading || Boolean(rolesError)) {
             return;
         }
         persistStore((current: UAMStoreInterface): UAMStoreInterface => {
-            const synced: UAMAppBaselineInterface = ensureAppBaseline(current, selectedApp.id, wso2Roles);
+            const synced: UAMAppBaselineInterface = ensureAppBaseline(current, selectedApp.id, liveRoles);
 
             if (current.baselines[selectedApp.id] === synced) {
                 return current;
@@ -186,7 +225,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                 baselines: { ...current.baselines, [selectedApp.id]: synced }
             };
         });
-    }, [ selectedApp?.id, wso2Roles ]);
+    }, [ isRolesLoading, liveRoles, rolesError, selectedApp?.id ]);
 
     const actorOptions: ActorOptionInterface[] = useMemo((): ActorOptionInterface[] => {
         if (!selectedApp) {
@@ -215,7 +254,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     ) ?? actorOptions[0];
 
     const baseline: UAMAppBaselineInterface | undefined = selectedApp
-        ? ensureAppBaseline(store, selectedApp.id, wso2Roles)
+        ? ensureAppBaseline(store, selectedApp.id, isRolesLoading || Boolean(rolesError) ? undefined : liveRoles)
         : undefined;
 
     const appRequests: UAMRequest[] = useMemo(
@@ -229,41 +268,47 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     );
 
     const activePeriod: ActivePeriodInfoInterface | null = selectedApp
-        ? getActivePeriodInfo(selectedApp.pic.uamSchedule)
+        ? getActivePeriodInfo(selectedApp.pic.uamPeriodType)
         : null;
 
     const hasActivePeriodRequest: boolean = Boolean(
         activePeriod &&
         appRequests.some(
             (entry: UAMRequest): boolean =>
-                entry.reviewYear === activePeriod.year && entry.reviewPeriod === activePeriod.period
+                matchesActivePeriod(entry.reviewYear, entry.reviewPeriod, activePeriod)
         )
     );
 
     const openCreateMatrix = (): void => {
-        if (!selectedApp || !baseline) {
+        if (!selectedApp || !baseline || isRolesLoading || liveRoles.length === 0) {
             return;
         }
         const periodTag: string = activePeriod ? ` — ${activePeriod.label}` : "";
 
         setRequestName(`Review Matriks ${selectedApp.name}${periodTag}`);
-        setDraftCounts(JSON.parse(JSON.stringify(baseline.matrixCounts)) as Record<string, Record<string, number>>);
+        setDraftMatrix(JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping);
         setCreatingMatrix(true);
         setRequestId("");
         setNotice("");
     };
 
-    const adjustMatrixCell = (positionId: string, roleId: string, delta: number): void => {
-        setDraftCounts((current: Record<string, Record<string, number>>): Record<string, Record<string, number>> => {
-            const currentVal: number = current[positionId]?.[roleId] ?? 0;
-            const nextVal: number = Math.max(0, currentVal + delta);
-
-            return {
-                ...current,
-                [positionId]: { ...(current[positionId] ?? {}), [roleId]: nextVal }
-            };
-        });
+    const toggleMatrixCell = (positionId: string, roleId: string): void => {
+        setDraftMatrix((current: MatrixMapping): MatrixMapping => ({
+            ...current,
+            [positionId]: {
+                ...(current[positionId] ?? {}),
+                [roleId]: !current[positionId]?.[roleId]
+            }
+        }));
     };
+
+    const draftChanges: MatrixChangeItemInterface[] = useMemo((): MatrixChangeItemInterface[] => {
+        if (!creatingMatrix || !baseline) {
+            return [];
+        }
+
+        return computeMatrixChanges(baseline.positions, liveRoles, baseline.matrix, draftMatrix);
+    }, [ baseline, creatingMatrix, draftMatrix, liveRoles ]);
 
     const saveMatrixRequest = (submitNow: boolean): void => {
         if (!selectedApp || !baseline || activeActor.role !== "DRAFTER_UAM" || !requestName.trim()) {
@@ -273,6 +318,14 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const year: string = activePeriod?.year ?? String(new Date().getFullYear());
         const period: string = activePeriod?.period ?? `Q${Math.ceil((new Date().getMonth() + 1) / 3)}`;
         const id: string = `UAM-${year}-${period}-${String(store.requests.length + 1).padStart(3, "0")}`;
+        const baselineSnapshot: MatrixMapping = JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping;
+        const proposedSnapshot: MatrixMapping = JSON.parse(JSON.stringify(draftMatrix)) as MatrixMapping;
+        const changes: MatrixChangeItemInterface[] = computeMatrixChanges(
+            baseline.positions,
+            liveRoles,
+            baselineSnapshot,
+            proposedSnapshot
+        );
         const initialEvent: ApprovalEvent = {
             action: submitNow ? "Submit ke AO 1" : "Simpan draft",
             actor: activeActor.label,
@@ -284,30 +337,29 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const created: UAMRequest = {
             applicationId: selectedApp.id,
             applicationName: selectedApp.name,
+            baselineMatrix: baselineSnapshot,
+            changeItems: changes,
             createdAt: now,
             currentStepOrder: submitNow ? 1 : 0,
             dueDate: activePeriod?.dueDate,
             history: [ initialEvent ],
             id,
-            matrixCounts: draftCounts,
+            matrix: proposedSnapshot,
             name: requestName.trim(),
             positions: baseline.positions,
             requestType: "MATRIX_REVIEW",
             returnCount: 0,
             reviewPeriod: period,
             reviewYear: year,
-            roles: baseline.roles,
+            roles: liveRoles,
             status: submitNow ? "Pending" : "Draft",
             totalSteps: selectedApp.pic.aoSteps.length,
             updatedAt: now
         };
 
+        // Keep baseline matrix unchanged until AO final Approved
         persistStore((current: UAMStoreInterface): UAMStoreInterface => ({
             ...current,
-            baselines: {
-                ...current.baselines,
-                [selectedApp.id]: { ...baseline, matrixCounts: draftCounts }
-            },
             requests: [ created, ...current.requests ]
         }));
         setCreatingMatrix(false);
@@ -329,6 +381,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const created: UAMRequest = {
             applicationId: selectedApp.id,
             applicationName: selectedApp.name,
+            baselineMatrix: {},
             createdAt: now,
             currentStepOrder: 1,
             dueDate: activePeriod?.dueDate,
@@ -344,7 +397,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                 }
             ],
             id,
-            matrixCounts: {},
+            matrix: {},
             name: `${actionType === "DEACTIVATE_APP_USER" ? "Nonaktifkan" : "Aktifkan"} user `
                 + `${userActionTarget.displayName} di ${selectedApp.name}`,
             positions: [],
@@ -394,12 +447,27 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             return;
         }
 
-        persistStore((current: UAMStoreInterface): UAMStoreInterface => ({
-            ...current,
-            requests: current.requests.map((entry: UAMRequest): UAMRequest =>
-                entry.id === updated.id ? updated : entry
-            )
-        }));
+        persistStore((current: UAMStoreInterface): UAMStoreInterface => {
+            const nextBaselines: Record<string, UAMAppBaselineInterface> =
+                updated.status === "Approved" && updated.requestType === "MATRIX_REVIEW" && selectedApp && baseline
+                    ? {
+                        ...current.baselines,
+                        [selectedApp.id]: {
+                            ...baseline,
+                            matrix: updated.matrix,
+                            roles: liveRoles.length > 0 ? liveRoles : baseline.roles
+                        }
+                    }
+                    : current.baselines;
+
+            return {
+                ...current,
+                baselines: nextBaselines,
+                requests: current.requests.map((entry: UAMRequest): UAMRequest =>
+                    entry.id === updated.id ? updated : entry
+                )
+            };
+        });
         setRemarks("");
         setNotice(
             action === "RETURN"
@@ -419,7 +487,11 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const now: string = new Date().toISOString();
 
         persistStore((current: UAMStoreInterface): UAMStoreInterface => {
-            const currentBase: UAMAppBaselineInterface = ensureAppBaseline(current, selectedApp.id, wso2Roles);
+            const currentBase: UAMAppBaselineInterface = ensureAppBaseline(
+                current,
+                selectedApp.id,
+                isRolesLoading || Boolean(rolesError) ? undefined : liveRoles
+            );
             const nextUsers: AppUserMappingInterface[] = currentBase.appUsers.map(
                 (user: AppUserMappingInterface): AppUserMappingInterface =>
                     user.userId === change.targetUserId
@@ -479,8 +551,9 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     const renderMatrixTable = (
         roles: Role[],
         positions: Position[],
-        counts: Record<string, Record<string, number>>,
-        editable: boolean
+        matrix: MatrixMapping,
+        editable: boolean,
+        baselineMatrix?: MatrixMapping
     ): ReactElement => (
         <TableContainer>
             <Table aria-label="Matriks Position x Role">
@@ -488,7 +561,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                     <TableRow>
                         <TableCell scope="col">Position (Sumbu Y)</TableCell>
                         { roles.map((role: Role): ReactElement => (
-                            <TableCell key={ role.id } align="right" scope="col">
+                            <TableCell key={ role.id } align="center" scope="col">
                                 { role.name }
                             </TableCell>
                         )) }
@@ -498,45 +571,66 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                     { positions.map((position: Position): ReactElement => (
                         <TableRow key={ position.id }>
                             <TableCell component="th" scope="row">
-                                <Typography fontWeight={ 600 }>{ position.name }</Typography>
+                                <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 1 } }>
+                                    <Typography fontWeight={ 600 }>{ position.name }</Typography>
+                                    { position.userCount !== undefined && (
+                                        <Chip
+                                            size="small"
+                                            variant="outlined"
+                                            label={ `${position.userCount} user` }
+                                        />
+                                    ) }
+                                </Box>
                                 <Typography variant="caption" color="text.secondary">
                                     { position.id }{ position.unit ? ` · ${position.unit}` : "" }
                                 </Typography>
                             </TableCell>
                             { roles.map((role: Role): ReactElement => {
-                                const count: number = counts[position.id]?.[role.id] ?? 0;
+                                const granted: boolean = Boolean(matrix[position.id]?.[role.id]);
+                                const diff: MatrixDiffStatus = baselineMatrix
+                                    ? getCellDiff(baselineMatrix, matrix, position.id, role.id)
+                                    : "UNCHANGED";
 
                                 return (
-                                    <TableCell key={ role.id } align="right">
-                                        { editable ? (
-                                            <Box sx={ { alignItems: "center", display: "inline-flex", gap: 0.75 } }>
-                                                <Button
-                                                    size="small"
-                                                    variant="outlined"
-                                                    disabled={ count <= 0 }
-                                                    onClick={ (): void => adjustMatrixCell(position.id, role.id, -1) }
-                                                >
-                                                    −
-                                                </Button>
-                                                <Typography sx={ { minWidth: 24, textAlign: "center" } }>
-                                                    { count }
-                                                </Typography>
-                                                <Button
-                                                    size="small"
-                                                    variant="outlined"
-                                                    onClick={ (): void => adjustMatrixCell(position.id, role.id, 1) }
-                                                >
-                                                    +
-                                                </Button>
-                                            </Box>
-                                        ) : (
-                                            <Chip
-                                                size="small"
-                                                color={ count > 0 ? "primary" : "default" }
-                                                variant={ count > 0 ? "filled" : "outlined" }
-                                                label={ count }
+                                    <TableCell
+                                        key={ role.id }
+                                        align="center"
+                                        sx={
+                                            diff === "GRANTED"
+                                                ? { bgcolor: "rgba(46, 125, 50, 0.08)" }
+                                                : diff === "REVOKED"
+                                                    ? { bgcolor: "rgba(211, 47, 47, 0.08)" }
+                                                    : undefined
+                                        }
+                                    >
+                                        <Box sx={ { alignItems: "center", display: "inline-flex", flexDirection: "column" } }>
+                                            <Checkbox
+                                                checked={ granted }
+                                                disabled={ !editable }
+                                                color={
+                                                    diff === "GRANTED"
+                                                        ? "success"
+                                                        : diff === "REVOKED"
+                                                            ? "error"
+                                                            : "primary"
+                                                }
+                                                inputProps={ {
+                                                    "aria-label": `${position.name} — ${role.name}`
+                                                } }
+                                                onChange={
+                                                    editable
+                                                        ? (): void => toggleMatrixCell(position.id, role.id)
+                                                        : undefined
+                                                }
                                             />
-                                        ) }
+                                            { diff !== "UNCHANGED" && (
+                                                <Chip
+                                                    size="small"
+                                                    color={ diff === "GRANTED" ? "success" : "error" }
+                                                    label={ diff === "GRANTED" ? "Ditambahkan" : "Dicabut" }
+                                                />
+                                            ) }
+                                        </Box>
                                     </TableCell>
                                 );
                             }) }
@@ -606,7 +700,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         { entry.pic.aoSteps.length } tahap AO
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary" display="block" sx={ { mb: 2 } }>
-                                        Jadwal: { formatScheduleSummary(entry.pic.uamSchedule) }
+                                        Tipe Periode: { formatPeriodType(entry.pic.uamPeriodType) }
                                     </Typography>
                                     <Button
                                         variant="contained"
@@ -644,27 +738,32 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                         <Box flexGrow={ 1 }>
                             <Typography variant="h5">{ selectedApp.name }</Typography>
                             <Typography variant="caption" color="text.secondary">
-                                Jadwal UAM: { formatScheduleSummary(selectedApp.pic.uamSchedule) }
+                                Tipe Periode UAM: { formatPeriodType(selectedApp.pic.uamPeriodType) }
                             </Typography>
                         </Box>
                         <Chip label={ `${selectedApp.pic.aoSteps.length} Tahap AO` } />
                     </Row>
 
-                    { /* FR-05 / FRS-M3-02: Alert severity="info" berbasis jadwal aktif Quarterly/Monthly */ }
-                    { activePeriod?.isScheduledNow && !hasActivePeriodRequest && (
+                    { /* FR-05 / FRS-M3-02: Alert severity="info" berbasis kalender berjalan (Quarterly / Monthly) */ }
+                    { activePeriod && !hasActivePeriodRequest && (
                         <Alert
                             severity="info"
                             data-componentid="uam-active-period-alert"
                             action={
-                                activeActor.role === "DRAFTER_UAM" && !creatingMatrix && !activeRequest ? (
-                                    <Button color="inherit" size="small" onClick={ openCreateMatrix }>
-                                        Buat Request { activePeriod.label }
-                                    </Button>
-                                ) : undefined
+                                activeActor.role === "DRAFTER_UAM"
+                                && !creatingMatrix
+                                && !activeRequest
+                                && !isRolesLoading
+                                && liveRoles.length > 0 ? (
+                                        <Button color="inherit" size="small" onClick={ openCreateMatrix }>
+                                            Buat Request { activePeriod.periodKey }
+                                        </Button>
+                                    ) : undefined
                             }
                         >
-                            Belum ada pengajuan UAM untuk aplikasi <strong>{ selectedApp.name }</strong> pada periode
-                            aktif <strong>{ activePeriod.label }</strong> (batas waktu: { activePeriod.dueDate }).
+                            Belum ada pengajuan UAM untuk aplikasi <strong>{ selectedApp.name }</strong> pada{ " " }
+                            { activePeriod.periodType === "QUARTERLY" ? "kuartal berjalan" : "bulan berjalan" }{ " " }
+                            <strong>{ activePeriod.label }</strong>.
                         </Alert>
                     ) }
 
@@ -680,12 +779,33 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         </Typography>
                                     </Box>
                                     { activeActor.role === "DRAFTER_UAM" && (
-                                        <Button variant="contained" onClick={ openCreateMatrix }>
+                                        <Button
+                                            variant="contained"
+                                            disabled={ isRolesLoading || liveRoles.length === 0 }
+                                            onClick={ openCreateMatrix }
+                                        >
                                             Buat Request Matriks UAM
                                         </Button>
                                     ) }
                                 </Row>
-                                { renderMatrixTable(baseline.roles, baseline.positions, baseline.matrixCounts, false) }
+                                { isRolesLoading ? (
+                                    <Typography color="text.secondary" data-componentid="uam-roles-loading">
+                                        Memuat daftar Application Roles dari WSO2IS...
+                                    </Typography>
+                                ) : rolesError ? (
+                                    <Alert severity="error" data-componentid="uam-roles-error">
+                                        Gagal memuat daftar Role aplikasi dari WSO2IS. Periksa sesi login atau hak akses
+                                        API Roles.
+                                    </Alert>
+                                ) : liveRoles.length === 0 ? (
+                                    <Alert severity="warning" data-componentid="uam-empty-roles-alert">
+                                        Aplikasi <strong>{ selectedApp.name }</strong> belum memiliki Role di WSO2IS.
+                                        Buat atau asosiasikan Role pada menu{ " " }
+                                        <strong>Applications → Detail Aplikasi → Tab Roles</strong> terlebih dahulu.
+                                    </Alert>
+                                ) : (
+                                    renderMatrixTable(liveRoles, baseline.positions, baseline.matrix, false)
+                                ) }
                             </Panel>
 
                             { /* FR-06 / FRS-M3-04: Direct User <-> Application Mapping & Direct Deactivation */ }
@@ -724,11 +844,15 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                                         </Typography>
                                                     </TableCell>
                                                     <TableCell>
-                                                        { user.roleIds
-                                                            .map((rid: string): string =>
-                                                                baseline.roles.find((r: Role) => r.id === rid)?.name || rid
-                                                            )
-                                                            .join(", ") }
+                                                        { user.roleIds.length === 0
+                                                            ? "—"
+                                                            : user.roleIds
+                                                                .map((rid: string): string =>
+                                                                    liveRoles.find((r: Role) => r.id === rid)?.name
+                                                                    || baseline.roles.find((r: Role) => r.id === rid)?.name
+                                                                    || rid
+                                                                )
+                                                                .join(", ") }
                                                     </TableCell>
                                                     <TableCell>
                                                         <Chip
@@ -846,9 +970,28 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                             />
                             <Box sx={ { my: 2 } }>
                                 <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
-                                    Klik tombol − / + pada sel untuk menyesuaikan jumlah mapping Position × Role:
+                                    Centang atau hapus centang pada sel matriks untuk mengatur hak akses Role bagi setiap
+                                    Position:
                                 </Typography>
-                                { renderMatrixTable(baseline.roles, baseline.positions, draftCounts, true) }
+                                <Row className="mb-2">
+                                    <Chip
+                                        size="small"
+                                        color="success"
+                                        variant="outlined"
+                                        label={ `Ditambahkan: ${
+                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "GRANT").length
+                                        }` }
+                                    />
+                                    <Chip
+                                        size="small"
+                                        color="error"
+                                        variant="outlined"
+                                        label={ `Dicabut: ${
+                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "REVOKE").length
+                                        }` }
+                                    />
+                                </Row>
+                                { renderMatrixTable(liveRoles, baseline.positions, draftMatrix, true, baseline.matrix) }
                             </Box>
                             <Row>
                                 <Button
@@ -940,11 +1083,45 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                             ) : (
                                 <Panel>
                                     <Typography variant="h5" gutterBottom>Snapshot Matriks Position × Role</Typography>
+                                    { (() => {
+                                        const changes: MatrixChangeItemInterface[] = activeRequest.changeItems
+                                            ?? computeMatrixChanges(
+                                                activeRequest.positions,
+                                                activeRequest.roles,
+                                                activeRequest.baselineMatrix,
+                                                activeRequest.matrix
+                                            );
+
+                                        return changes.length > 0 ? (
+                                            <Box sx={ { mb: 2 } }>
+                                                <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
+                                                    Ringkasan perubahan hak akses terhadap baseline ({ changes.length }):
+                                                </Typography>
+                                                <Box sx={ { display: "flex", flexWrap: "wrap", gap: 1 } }>
+                                                    { changes.map((item: MatrixChangeItemInterface): ReactElement => (
+                                                        <Chip
+                                                            key={ `${item.positionId}-${item.roleId}` }
+                                                            size="small"
+                                                            color={ item.action === "GRANT" ? "success" : "error" }
+                                                            label={ `${
+                                                                item.action === "GRANT" ? "+ Ditambahkan" : "− Dicabut"
+                                                            }: ${item.positionName} → ${item.roleName}` }
+                                                        />
+                                                    )) }
+                                                </Box>
+                                            </Box>
+                                        ) : (
+                                            <Typography variant="body2" color="text.secondary" sx={ { mb: 2 } }>
+                                                Konfirmasi baseline matriks (tidak ada penambahan/pencabutan role).
+                                            </Typography>
+                                        );
+                                    })() }
                                     { renderMatrixTable(
                                         activeRequest.roles,
                                         activeRequest.positions,
-                                        activeRequest.matrixCounts,
-                                        false
+                                        activeRequest.matrix,
+                                        false,
+                                        activeRequest.baselineMatrix
                                     ) }
                                 </Panel>
                             ) }

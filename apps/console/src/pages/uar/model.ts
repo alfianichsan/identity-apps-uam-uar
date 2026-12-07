@@ -129,10 +129,14 @@ export const populateItemsFromUAM = (applicationId: string): AccessItemInterface
     for (const user of baseline.appUsers) {
         const roleList: string[] = user.roleIds.length > 0
             ? user.roleIds
-            : [ baseline.roles[0]?.id || "viewer" ];
+            : baseline.roles.length > 0
+                ? [ baseline.roles[0].id ]
+                : [ "unassigned" ];
 
         for (const roleId of roleList) {
-            const roleName: string = baseline.roles.find((r: Role): boolean => r.id === roleId)?.name || roleId;
+            const roleName: string = roleId === "unassigned"
+                ? "Belum ada role"
+                : baseline.roles.find((r: Role): boolean => r.id === roleId)?.name || roleId;
             const isInactive: boolean = user.status === "INACTIVE";
             const criteria: string = isInactive
                 ? "App user deactivated (FR-06)"

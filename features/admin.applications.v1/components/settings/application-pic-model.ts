@@ -1,6 +1,6 @@
 /** Assignment persistence is a browser prototype; user lookup uses WSO2 APIs. */
 export type PICPermissionMode = "none" | "view" | "update";
-export type ScheduleFrequency = "QUARTERLY" | "MONTHLY";
+export type PeriodType = "QUARTERLY" | "MONTHLY";
 
 export interface PICUser {
     id: string;
@@ -13,20 +13,13 @@ export interface ApprovalStep {
     userId: string;
 }
 
-export interface GovernanceScheduleInterface {
-    frequency: ScheduleFrequency;
-    selectedPeriods: string[];
-    dueDayOfPeriod: number;
-    isActive: boolean;
-}
-
 export interface ActivePeriodInfoInterface {
     year: string;
     period: string;
+    periodKey: string;
     label: string;
     dueDate: string;
-    frequency: ScheduleFrequency;
-    isScheduledNow: boolean;
+    periodType: PeriodType;
 }
 
 export interface PICChange {
@@ -43,10 +36,10 @@ export interface PICChange {
     newDrafterUAM?: string;
     oldDrafterUAR?: string;
     newDrafterUAR?: string;
-    oldUamSchedule?: GovernanceScheduleInterface;
-    newUamSchedule?: GovernanceScheduleInterface;
-    oldUarSchedule?: GovernanceScheduleInterface;
-    newUarSchedule?: GovernanceScheduleInterface;
+    oldUamPeriodType?: PeriodType;
+    newUamPeriodType?: PeriodType;
+    oldUarPeriodType?: PeriodType;
+    newUarPeriodType?: PeriodType;
 }
 
 export interface PICAssignment {
@@ -56,30 +49,13 @@ export interface PICAssignment {
     drafterUAR: string;
     aoSteps: ApprovalStep[];
     bpoSteps: ApprovalStep[];
-    uamSchedule?: GovernanceScheduleInterface;
-    uarSchedule?: GovernanceScheduleInterface;
+    uamPeriodType: PeriodType;
+    uarPeriodType: PeriodType;
     users: Record<string, PICUser>;
     history: PICChange[];
 }
 
-export const QUARTER_OPTIONS: string[] = [ "Q1", "Q2", "Q3", "Q4" ];
-
-export const MONTH_OPTIONS: { value: string; label: string }[] = [
-    { label: "Jan", value: "01" },
-    { label: "Feb", value: "02" },
-    { label: "Mar", value: "03" },
-    { label: "Apr", value: "04" },
-    { label: "Mei", value: "05" },
-    { label: "Jun", value: "06" },
-    { label: "Jul", value: "07" },
-    { label: "Agu", value: "08" },
-    { label: "Sep", value: "09" },
-    { label: "Okt", value: "10" },
-    { label: "Nov", value: "11" },
-    { label: "Des", value: "12" }
-];
-
-const MONTH_FULL_NAMES: Record<string, string> = {
+const MONTH_NAMES_ID: Record<string, string> = {
     "01": "Januari",
     "02": "Februari",
     "03": "Maret",
@@ -96,15 +72,6 @@ const MONTH_FULL_NAMES: Record<string, string> = {
 
 let stepSequence: number = 0;
 
-export const defaultSchedule = (frequency: ScheduleFrequency = "QUARTERLY"): GovernanceScheduleInterface => ({
-    dueDayOfPeriod: frequency === "QUARTERLY" ? 15 : 25,
-    frequency,
-    isActive: true,
-    selectedPeriods: frequency === "QUARTERLY"
-        ? [ ...QUARTER_OPTIONS ]
-        : MONTH_OPTIONS.map((month: { value: string; label: string }): string => month.value)
-});
-
 export const createApprovalStep = (): ApprovalStep => ({
     id: `pic-step-${Date.now()}-${++stepSequence}-${Math.random().toString(36).slice(2)}`,
     userId: ""
@@ -118,8 +85,8 @@ export const emptyAssignment = (): PICAssignment => ({
     drafterUAM: "",
     drafterUAR: "",
     history: [],
-    uamSchedule: defaultSchedule("QUARTERLY"),
-    uarSchedule: defaultSchedule("QUARTERLY"),
+    uamPeriodType: "QUARTERLY",
+    uarPeriodType: "QUARTERLY",
     users: {}
 });
 
@@ -153,8 +120,8 @@ export const assignmentFingerprint = (value: PICAssignment): string => JSON.stri
     bpoSteps: value.bpoSteps,
     drafterUAM: value.drafterUAM,
     drafterUAR: value.drafterUAR,
-    uamSchedule: value.uamSchedule,
-    uarSchedule: value.uarSchedule
+    uamPeriodType: value.uamPeriodType,
+    uarPeriodType: value.uarPeriodType
 });
 
 // Keep the original key so existing AO/BPO data and history remain accessible.
@@ -221,24 +188,8 @@ export const findPICSoDConflict = (value: PICAssignment): string | null => {
     return null;
 };
 
-export const isScheduleValid = (schedule?: GovernanceScheduleInterface): boolean => {
-    if (!schedule || !schedule.isActive) {
-        return false;
-    }
-
-    const validPeriods: string[] = schedule.frequency === "QUARTERLY"
-        ? QUARTER_OPTIONS
-        : MONTH_OPTIONS.map((month: { value: string; label: string }): string => month.value);
-
-    return (
-        Array.isArray(schedule.selectedPeriods) &&
-        schedule.selectedPeriods.length > 0 &&
-        schedule.selectedPeriods.every((period: string): boolean => validPeriods.includes(period)) &&
-        Number.isInteger(schedule.dueDayOfPeriod) &&
-        schedule.dueDayOfPeriod >= 1 &&
-        schedule.dueDayOfPeriod <= 28
-    );
-};
+export const isPeriodTypeValid = (periodType?: PeriodType): boolean =>
+    periodType === "QUARTERLY" || periodType === "MONTHLY";
 
 export const isUAMSectionTouched = (value: PICAssignment): boolean =>
     Boolean(value.drafterUAM) || value.aoSteps.some((step: ApprovalStep): boolean => Boolean(step.userId));
@@ -261,7 +212,7 @@ export const isUAMConfigured = (value: PICAssignment): boolean => {
         return false;
     }
 
-    return value.uamSchedule ? isScheduleValid(value.uamSchedule) : true;
+    return isPeriodTypeValid(value.uamPeriodType);
 };
 
 export const isUARConfigured = (value: PICAssignment): boolean => {
@@ -279,35 +230,31 @@ export const isUARConfigured = (value: PICAssignment): boolean => {
         return false;
     }
 
-    return value.uarSchedule ? isScheduleValid(value.uarSchedule) : true;
+    return isPeriodTypeValid(value.uarPeriodType);
 };
 
-export const formatScheduleSummary = (schedule?: GovernanceScheduleInterface): string => {
-    if (!schedule) {
-        return "Belum diatur";
+export const formatPeriodType = (periodType?: PeriodType): string => {
+    if (periodType === "QUARTERLY") {
+        return "Quarterly (Quartal)";
     }
 
-    if (!schedule.isActive) {
-        return "Nonaktif";
+    if (periodType === "MONTHLY") {
+        return "Monthly (Bulanan)";
     }
 
-    const freqLabel: string = schedule.frequency === "QUARTERLY" ? "Quartal" : "Bulanan";
-    const periods: string = schedule.frequency === "QUARTERLY"
-        ? schedule.selectedPeriods.join(", ")
-        : schedule.selectedPeriods.length === 12
-            ? "Semua bulan (Jan–Des)"
-            : schedule.selectedPeriods
-                .map((code: string): string => MONTH_OPTIONS.find((m) => m.value === code)?.label || code)
-                .join(", ");
-
-    return `${freqLabel} (${periods}) · Batas tgl ${schedule.dueDayOfPeriod}`;
+    return "Belum diatur";
 };
 
+/**
+ * Computes the active calendar period automatically from the current system date (Asia/Jakarta):
+ * - QUARTERLY -> current quarter (Q1/Q2/Q3/Q4 + year)
+ * - MONTHLY   -> current month (YYYY-MM)
+ */
 export const getActivePeriodInfo = (
-    schedule: GovernanceScheduleInterface | undefined,
+    periodType: PeriodType | undefined,
     referenceDate: Date = new Date()
 ): ActivePeriodInfoInterface | null => {
-    if (!schedule || !isScheduleValid(schedule)) {
+    if (!isPeriodTypeValid(periodType)) {
         return null;
     }
 
@@ -321,32 +268,57 @@ export const getActivePeriodInfo = (
     const year: string = parts.find((part: Intl.DateTimeFormatPart): boolean => part.type === "year")?.value
         || String(referenceDate.getFullYear());
     const month: string = parts.find((part: Intl.DateTimeFormatPart): boolean => part.type === "month")?.value || "01";
+    const yearNum: number = Number(year);
     const monthNum: number = Number(month);
-    const dueDay: string = String(schedule.dueDayOfPeriod).padStart(2, "0");
 
-    if (schedule.frequency === "QUARTERLY") {
+    if (periodType === "QUARTERLY") {
         const quarterIndex: number = Math.ceil(monthNum / 3);
         const period: string = `Q${quarterIndex}`;
-        const endMonth: string = String(quarterIndex * 3).padStart(2, "0");
+        const endMonthNum: number = quarterIndex * 3;
+        const endMonth: string = String(endMonthNum).padStart(2, "0");
+        const lastDay: string = String(new Date(yearNum, endMonthNum, 0).getDate()).padStart(2, "0");
 
         return {
-            dueDate: `${year}-${endMonth}-${dueDay}`,
-            frequency: "QUARTERLY",
-            isScheduledNow: schedule.selectedPeriods.includes(period),
+            dueDate: `${year}-${endMonth}-${lastDay}`,
             label: `${period} ${year}`,
             period,
+            periodKey: `${year}-${period}`,
+            periodType: "QUARTERLY",
             year
         };
     }
 
+    const lastDayOfMonth: string = String(new Date(yearNum, monthNum, 0).getDate()).padStart(2, "0");
+
     return {
-        dueDate: `${year}-${month}-${dueDay}`,
-        frequency: "MONTHLY",
-        isScheduledNow: schedule.selectedPeriods.includes(month),
-        label: `${MONTH_FULL_NAMES[month] || month} ${year}`,
+        dueDate: `${year}-${month}-${lastDayOfMonth}`,
+        label: `${MONTH_NAMES_ID[month] || month} ${year} (${year}-${month})`,
         period: month,
+        periodKey: `${year}-${month}`,
+        periodType: "MONTHLY",
         year
     };
+};
+
+/** Checks whether a stored request's year & period match the active calendar period (Q1..Q4 or YYYY-MM). */
+export const matchesActivePeriod = (
+    requestYear: string | undefined,
+    requestPeriod: string | undefined,
+    activePeriod: ActivePeriodInfoInterface
+): boolean => {
+    const normYear: string = (requestYear || "").trim();
+    const normPeriod: string = (requestPeriod || "").trim().toUpperCase();
+
+    if (activePeriod.periodType === "QUARTERLY") {
+        return normYear === activePeriod.year && normPeriod === activePeriod.period;
+    }
+
+    // Monthly: compare canonical YYYY-MM (supports stored "YYYY-MM" or year + "MM")
+    const candidateYYYYMM: string = normPeriod.includes("-")
+        ? normPeriod
+        : `${normYear}-${normPeriod.padStart(2, "0")}`;
+
+    return candidateYYYYMM === activePeriod.periodKey;
 };
 
 const readSteps = (value: unknown, initialId: string, legacy: string): ApprovalStep[] => {
@@ -372,29 +344,28 @@ const readSteps = (value: unknown, initialId: string, legacy: string): ApprovalS
     return value.map((step: ApprovalStep): ApprovalStep => ({ id: step.id, userId: step.userId }));
 };
 
-const readSchedule = (value: unknown): GovernanceScheduleInterface | undefined => {
-    if (value === undefined || value === null) {
-        return undefined;
+/** Safely extracts PeriodType from either new string field or legacy schedule objects (ignoring quarter/month). */
+const extractPeriodType = (value: unknown): PeriodType | undefined => {
+    if (value === "QUARTERLY" || value === "MONTHLY") {
+        return value;
     }
 
-    const candidate: Partial<GovernanceScheduleInterface> = value as Partial<GovernanceScheduleInterface>;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+        const obj: Record<string, unknown> = value as Record<string, unknown>;
+        const rawFreq: unknown = obj.periodType ?? obj.frequency;
 
-    if (
-        (candidate.frequency !== "QUARTERLY" && candidate.frequency !== "MONTHLY") ||
-        !Array.isArray(candidate.selectedPeriods) ||
-        !candidate.selectedPeriods.every((item: unknown): boolean => typeof item === "string") ||
-        typeof candidate.dueDayOfPeriod !== "number" ||
-        typeof candidate.isActive !== "boolean"
-    ) {
-        throw new Error("Invalid governance schedule");
+        if (rawFreq === "QUARTERLY" || rawFreq === "MONTHLY") {
+            return rawFreq;
+        }
+        if (typeof obj.month === "string" && obj.month) {
+            return "MONTHLY";
+        }
+        if (typeof obj.quarter === "string" && obj.quarter) {
+            return "QUARTERLY";
+        }
     }
 
-    return {
-        dueDayOfPeriod: candidate.dueDayOfPeriod,
-        frequency: candidate.frequency,
-        isActive: candidate.isActive,
-        selectedPeriods: [ ...candidate.selectedPeriods ]
-    };
+    return undefined;
 };
 
 export const readPICAssignment = (raw: string | null): PICAssignment => {
@@ -432,6 +403,8 @@ export const readPICAssignment = (raw: string | null): PICAssignment => {
         }
     }
 
+    const normalizedHistory: PICChange[] = [];
+
     for (const rawEntry of data.history) {
         const entry: Record<string, unknown> = rawEntry as Record<string, unknown>;
 
@@ -455,6 +428,26 @@ export const readPICAssignment = (raw: string | null): PICAssignment => {
                 throw new Error("Invalid history drafter");
             }
         }
+
+        normalizedHistory.push({
+            newAO: entry.newAO as string,
+            newAOSteps: entry.newAOSteps as ApprovalStep[] | undefined,
+            newBPO: entry.newBPO as string,
+            newBPOSteps: entry.newBPOSteps as ApprovalStep[] | undefined,
+            newDrafterUAM: entry.newDrafterUAM as string | undefined,
+            newDrafterUAR: entry.newDrafterUAR as string | undefined,
+            newUamPeriodType: extractPeriodType(entry.newUamPeriodType) ?? extractPeriodType(entry.newUamSchedule),
+            newUarPeriodType: extractPeriodType(entry.newUarPeriodType) ?? extractPeriodType(entry.newUarSchedule),
+            oldAO: entry.oldAO as string,
+            oldAOSteps: entry.oldAOSteps as ApprovalStep[] | undefined,
+            oldBPO: entry.oldBPO as string,
+            oldBPOSteps: entry.oldBPOSteps as ApprovalStep[] | undefined,
+            oldDrafterUAM: entry.oldDrafterUAM as string | undefined,
+            oldDrafterUAR: entry.oldDrafterUAR as string | undefined,
+            oldUamPeriodType: extractPeriodType(entry.oldUamPeriodType) ?? extractPeriodType(entry.oldUamSchedule),
+            oldUarPeriodType: extractPeriodType(entry.oldUarPeriodType) ?? extractPeriodType(entry.oldUarSchedule),
+            time: entry.time as string
+        });
     }
 
     const aoSteps: ApprovalStep[] = readSteps(data.aoSteps, "ao-initial", data.ao);
@@ -467,9 +460,9 @@ export const readPICAssignment = (raw: string | null): PICAssignment => {
         bpoSteps,
         drafterUAM: (data.drafterUAM as string) || "",
         drafterUAR: (data.drafterUAR as string) || "",
-        history: data.history as PICChange[],
-        uamSchedule: readSchedule(data.uamSchedule) ?? defaultSchedule("QUARTERLY"),
-        uarSchedule: readSchedule(data.uarSchedule) ?? defaultSchedule("QUARTERLY"),
+        history: normalizedHistory,
+        uamPeriodType: extractPeriodType(data.uamPeriodType) ?? extractPeriodType(data.uamSchedule) ?? "QUARTERLY",
+        uarPeriodType: extractPeriodType(data.uarPeriodType) ?? extractPeriodType(data.uarSchedule) ?? "QUARTERLY",
         users
     };
 };

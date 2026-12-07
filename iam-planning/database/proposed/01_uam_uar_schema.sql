@@ -19,19 +19,18 @@
 --   3. Workflow Scope: UAM and UAR run up to final 'Approved' status as the handover
 --      authorization basis for manual execution by IT Telin (no auto-provisioning).
 --
--- Execution Order (Topological — Parent to Child, 12 New Governance Tables):
---   1.  application_pic_config
+-- Execution Order (Topological — Parent to Child, 11 New Governance Tables):
+--   1.  application_pic_config (includes uam_period_type & uar_period_type)
 --   2.  position_role_matrix
---   3.  application_governance_schedule -> application_pic_config
---   4.  pic_approval_steps              -> application_pic_config
---   5.  pic_config_audit_logs           -> application_pic_config
---   6.  uam_request                     -> application_pic_config
---   7.  uam_request_items               -> uam_request
---   8.  uam_approval_logs               -> uam_request
---   9.  user_application_status_logs    -> uam_request
---   10. uar_campaign                    -> application_pic_config, uam_request
---   11. uar_review_item                 -> uar_campaign
---   12. uar_approval_logs               -> uar_campaign, uar_review_item
+--   3.  pic_approval_steps              -> application_pic_config
+--   4.  pic_config_audit_logs           -> application_pic_config
+--   5.  uam_request                     -> application_pic_config
+--   6.  uam_request_items               -> uam_request
+--   7.  uam_approval_logs               -> uam_request
+--   8.  user_application_status_logs    -> uam_request
+--   9.  uar_campaign                    -> application_pic_config, uam_request
+--   10. uar_review_item                 -> uar_campaign
+--   11. uar_approval_logs               -> uar_campaign, uar_review_item
 -- =============================================================================
 
 BEGIN;
@@ -47,6 +46,8 @@ CREATE TABLE IF NOT EXISTS application_pic_config (
     wso2_app_id         VARCHAR(64)  NOT NULL,
     drafter_uam_user_id VARCHAR(64)  NULL,
     drafter_uar_user_id VARCHAR(64)  NULL,
+    uam_period_type     VARCHAR(20)  NOT NULL DEFAULT 'QUARTERLY',
+    uar_period_type     VARCHAR(20)  NOT NULL DEFAULT 'QUARTERLY',
     version             INTEGER      NOT NULL DEFAULT 1,
     created_by          VARCHAR(64)  NOT NULL,
     updated_by          VARCHAR(64)  NOT NULL,
@@ -68,17 +69,25 @@ CREATE TABLE IF NOT EXISTS application_pic_config (
         CHECK (
             drafter_uar_user_id IS NULL
             OR (LENGTH(TRIM(drafter_uar_user_id)) > 0 AND drafter_uar_user_id NOT LIKE 'demo-%')
-        )
+        ),
+    CONSTRAINT chk_app_pic_uam_period_type
+        CHECK (uam_period_type IN ('QUARTERLY', 'MONTHLY')),
+    CONSTRAINT chk_app_pic_uar_period_type
+        CHECK (uar_period_type IN ('QUARTERLY', 'MONTHLY'))
 );
 
 COMMENT ON TABLE application_pic_config IS
-    'Konfigurasi PIC tingkat aplikasi untuk Tab UAM UAR (#tab=application-pic); UAM dan UAR dapat dikonfigurasi secara independen (FR-03).';
+    'Konfigurasi PIC & tipe periode jadwal (uam_period_type, uar_period_type) tingkat aplikasi untuk Tab UAM UAR (#tab=application-pic); UAM dan UAR dapat dikonfigurasi secara independen.';
 COMMENT ON COLUMN application_pic_config.wso2_app_id IS
     'Referensi logis ke WSO2IS Application ID (/api/server/v1/applications/{id}).';
 COMMENT ON COLUMN application_pic_config.drafter_uam_user_id IS
     'Referensi logis ke WSO2IS SCIM2 User ID untuk Drafter UAM (NULL bila UAM belum dikonfigurasi pada aplikasi ini).';
 COMMENT ON COLUMN application_pic_config.drafter_uar_user_id IS
     'Referensi logis ke WSO2IS SCIM2 User ID untuk Drafter UAR (NULL bila UAR belum dikonfigurasi pada aplikasi ini).';
+COMMENT ON COLUMN application_pic_config.uam_period_type IS
+    'Tipe periode UAM (QUARTERLY atau MONTHLY); periode aktif dievaluasi otomatis dari tanggal kalender berjalan.';
+COMMENT ON COLUMN application_pic_config.uar_period_type IS
+    'Tipe periode UAR (QUARTERLY atau MONTHLY); periode aktif dievaluasi otomatis dari tanggal kalender berjalan.';
 
 
 -- -----------------------------------------------------------------------------
@@ -116,49 +125,7 @@ COMMENT ON COLUMN position_role_matrix.wso2_role_id IS
 
 
 -- -----------------------------------------------------------------------------
--- 3. APPLICATION_GOVERNANCE_SCHEDULE
---    Independent schedule configuration ("Set Waktu") for UAM & UAR (FR-01 & FR-05)
---    Supports QUARTERLY (Q1..Q4) and MONTHLY (1..12).
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS application_governance_schedule (
-    id                UUID        NOT NULL DEFAULT gen_random_uuid(),
-    pic_config_id     UUID        NOT NULL,
-    process_type      VARCHAR(10) NOT NULL,
-    frequency         VARCHAR(20) NOT NULL,
-    selected_periods  JSONB       NOT NULL,
-    due_day_of_period INTEGER     NOT NULL DEFAULT 25,
-    is_active         BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_by        VARCHAR(64) NOT NULL,
-    updated_by        VARCHAR(64) NOT NULL,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT pk_application_governance_schedule
-        PRIMARY KEY (id),
-    CONSTRAINT fk_app_gov_schedule_pic_config
-        FOREIGN KEY (pic_config_id)
-        REFERENCES application_pic_config (id)
-        ON DELETE CASCADE,
-    CONSTRAINT uq_app_gov_schedule_config_process
-        UNIQUE (pic_config_id, process_type),
-    CONSTRAINT chk_app_gov_schedule_process_type
-        CHECK (process_type IN ('UAM', 'UAR')),
-    CONSTRAINT chk_app_gov_schedule_frequency
-        CHECK (frequency IN ('QUARTERLY', 'MONTHLY')),
-    CONSTRAINT chk_app_gov_schedule_periods_non_empty
-        CHECK (jsonb_typeof(selected_periods) = 'array' AND jsonb_array_length(selected_periods) > 0),
-    CONSTRAINT chk_app_gov_schedule_due_day
-        CHECK (due_day_of_period BETWEEN 1 AND 28)
-);
-
-COMMENT ON TABLE application_governance_schedule IS
-    'Konfigurasi Set Waktu (Quarterly Q1-Q4 atau Monthly 1-12) secara terpisah untuk UAM dan UAR pada Tab UAM UAR (FR-01 & FR-05).';
-COMMENT ON COLUMN application_governance_schedule.selected_periods IS
-    'Array JSONB periode aktif: ["Q1","Q2","Q3","Q4"] untuk QUARTERLY atau [1..12] untuk MONTHLY.';
-
-
--- -----------------------------------------------------------------------------
--- 4. PIC_APPROVAL_STEPS
+-- 3. PIC_APPROVAL_STEPS
 --    Sequential approval chain for AO (Application Owner 1..N) & BPO (1..N)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS pic_approval_steps (
@@ -676,11 +643,7 @@ CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_position_code
 CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_wso2_role_id
     ON position_role_matrix (wso2_role_id);
 
--- 3. application_governance_schedule
-CREATE INDEX IF NOT EXISTS idx_app_gov_schedule_pic_process_active
-    ON application_governance_schedule (pic_config_id, process_type, is_active);
-
--- 4. pic_approval_steps
+-- 3. pic_approval_steps
 CREATE INDEX IF NOT EXISTS idx_pic_approval_steps_config_type
     ON pic_approval_steps (pic_config_id, workflow_type, step_order);
 CREATE INDEX IF NOT EXISTS idx_pic_approval_steps_approver_user

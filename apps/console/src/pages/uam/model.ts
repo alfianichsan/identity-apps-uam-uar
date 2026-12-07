@@ -7,11 +7,23 @@ export interface Position {
     id: string;
     name: string;
     unit?: string;
+    userCount?: number;
+}
+
+export type MatrixMapping = Record<string, Record<string, boolean>>;
+export type MatrixDiffStatus = "UNCHANGED" | "GRANTED" | "REVOKED";
+
+export interface MatrixChangeItemInterface {
+    positionId: string;
+    positionName: string;
+    roleId: string;
+    roleName: string;
+    action: "GRANT" | "REVOKE";
 }
 
 export interface MatrixRow {
     position: Position;
-    counts: Map<string, number>;
+    grants: Map<string, boolean>;
 }
 
 export type Status = "Draft" | "Pending" | "Approved" | "Returned";
@@ -69,7 +81,9 @@ export interface UAMRequest {
     dueDate?: string;
     roles: Role[];
     positions: Position[];
-    matrixCounts: Record<string, Record<string, number>>;
+    baselineMatrix: MatrixMapping;
+    matrix: MatrixMapping;
+    changeItems?: MatrixChangeItemInterface[];
     userStatusChange?: UserStatusChangeDetailInterface;
     status: Status;
     currentStepOrder: number;
@@ -87,7 +101,7 @@ export interface UAMAppBaselineInterface {
     applicationId: string;
     roles: Role[];
     positions: Position[];
-    matrixCounts: Record<string, Record<string, number>>;
+    matrix: MatrixMapping;
     appUsers: AppUserMappingInterface[];
 }
 
@@ -98,11 +112,7 @@ export interface UAMStoreInterface {
 
 export const UAM_STORAGE_KEY: string = "wso2-console:uam-state:v1";
 
-export const DEFAULT_UAM_ROLES: Role[] = [
-    { id: "viewer", name: "Viewer" },
-    { id: "editor", name: "Editor" },
-    { id: "approver", name: "Approver" }
-];
+const LEGACY_DUMMY_ROLE_IDS: Set<string> = new Set([ "viewer", "editor", "approver" ]);
 
 export const DEFAULT_UAM_POSITIONS: Position[] = [
     { id: "POS-101", name: "Finance Analyst", unit: "Corporate Finance" },
@@ -116,40 +126,106 @@ const sanitizeCsvCell = (value: string): string => {
     return `"${safe.replace(/"/g, "\"\"")}"`;
 };
 
-export const matrixToRows = (
-    positions: Position[],
-    matrixCounts: Record<string, Record<string, number>>
-): MatrixRow[] =>
+export const matrixToRows = (positions: Position[], matrix: MatrixMapping): MatrixRow[] =>
     positions.map((position: Position): MatrixRow => ({
-        counts: new Map<string, number>(Object.entries(matrixCounts[position.id] ?? {})),
+        grants: new Map<string, boolean>(Object.entries(matrix[position.id] ?? {})),
         position
     }));
 
-export const countUsersInMatrix = (
+/** Counts users per Position as read-only metadata for display on the Position column. */
+export const countUsersByPosition = (
     positions: Position[],
-    roles: Role[],
     appUsers: AppUserMappingInterface[]
-): Record<string, Record<string, number>> => {
-    const counts: Record<string, Record<string, number>> = {};
+): Record<string, number> => {
+    const counts: Record<string, number> = {};
 
     for (const position of positions) {
-        counts[position.id] = {};
-        for (const role of roles) {
-            counts[position.id][role.id] = appUsers.filter(
-                (user: AppUserMappingInterface): boolean =>
-                    user.positionCode === position.id && user.roleIds.includes(role.id)
-            ).length;
-        }
+        counts[position.id] = appUsers.filter(
+            (user: AppUserMappingInterface): boolean => user.positionCode === position.id
+        ).length;
     }
 
     return counts;
 };
 
-export const defaultBaselineForApp = (applicationId: string, wso2Roles?: Role[]): UAMAppBaselineInterface => {
-    const roles: Role[] = wso2Roles && wso2Roles.length > 0 ? wso2Roles : DEFAULT_UAM_ROLES;
-    const role1: string = roles[0].id;
-    const role2: string = roles[1]?.id ?? role1;
-    const role3: string = roles[2]?.id ?? role2;
+/** Derives boolean Position x Role access mapping (Granted / Not Granted) from user assignments. */
+export const deriveBooleanMatrix = (
+    positions: Position[],
+    roles: Role[],
+    appUsers: AppUserMappingInterface[]
+): MatrixMapping => {
+    const matrix: MatrixMapping = {};
+
+    for (const position of positions) {
+        matrix[position.id] = {};
+        for (const role of roles) {
+            matrix[position.id][role.id] = appUsers.some(
+                (user: AppUserMappingInterface): boolean =>
+                    user.positionCode === position.id && user.roleIds.includes(role.id)
+            );
+        }
+    }
+
+    return matrix;
+};
+
+export const getCellDiff = (
+    baselineMatrix: MatrixMapping,
+    proposedMatrix: MatrixMapping,
+    positionId: string,
+    roleId: string
+): MatrixDiffStatus => {
+    const wasGranted: boolean = Boolean(baselineMatrix[positionId]?.[roleId]);
+    const isGranted: boolean = Boolean(proposedMatrix[positionId]?.[roleId]);
+
+    if (!wasGranted && isGranted) {
+        return "GRANTED";
+    }
+    if (wasGranted && !isGranted) {
+        return "REVOKED";
+    }
+
+    return "UNCHANGED";
+};
+
+export const computeMatrixChanges = (
+    positions: Position[],
+    roles: Role[],
+    baselineMatrix: MatrixMapping,
+    proposedMatrix: MatrixMapping
+): MatrixChangeItemInterface[] => {
+    const changes: MatrixChangeItemInterface[] = [];
+
+    for (const position of positions) {
+        for (const role of roles) {
+            const diff: MatrixDiffStatus = getCellDiff(baselineMatrix, proposedMatrix, position.id, role.id);
+
+            if (diff !== "UNCHANGED") {
+                changes.push({
+                    action: diff === "GRANTED" ? "GRANT" : "REVOKE",
+                    positionId: position.id,
+                    positionName: position.name,
+                    roleId: role.id,
+                    roleName: role.name
+                });
+            }
+        }
+    }
+
+    return changes;
+};
+
+const seedRoleIds = (roles: Role[], indices: number[]): string[] => {
+    if (roles.length === 0) {
+        return [];
+    }
+
+    return Array.from(
+        new Set(indices.map((idx: number): string => roles[Math.min(idx, roles.length - 1)].id))
+    );
+};
+
+export const defaultBaselineForApp = (applicationId: string, liveRoles: Role[] = []): UAMAppBaselineInterface => {
     const now: string = new Date().toISOString();
 
     const appUsers: AppUserMappingInterface[] = [
@@ -162,7 +238,7 @@ export const defaultBaselineForApp = (applicationId: string, wso2Roles?: Role[])
             positionCode: "POS-101",
             positionName: "Finance Analyst",
             remarks: "Aktif sesuai baseline UAM",
-            roleIds: [ role1, role2 ],
+            roleIds: seedRoleIds(liveRoles, [ 0, 1 ]),
             status: "ACTIVE",
             unit: "Corporate Finance",
             updatedAt: now,
@@ -178,7 +254,7 @@ export const defaultBaselineForApp = (applicationId: string, wso2Roles?: Role[])
             positionName: "Operations Supervisor",
             previousPositionName: "Operations Analyst",
             remarks: "Aktif — perlu review berkala",
-            roleIds: [ role1, role3 ],
+            roleIds: seedRoleIds(liveRoles, [ 0, 2 ]),
             status: "ACTIVE",
             unit: "Service Operations",
             updatedAt: now,
@@ -193,7 +269,7 @@ export const defaultBaselineForApp = (applicationId: string, wso2Roles?: Role[])
             positionCode: "POS-102",
             positionName: "Finance Supervisor",
             remarks: "Aktif sesuai baseline UAM",
-            roleIds: [ role1, role3 ],
+            roleIds: seedRoleIds(liveRoles, [ 0, 2 ]),
             status: "ACTIVE",
             unit: "Corporate Finance",
             updatedAt: now,
@@ -201,13 +277,40 @@ export const defaultBaselineForApp = (applicationId: string, wso2Roles?: Role[])
         }
     ];
 
+    const userCounts: Record<string, number> = countUsersByPosition(DEFAULT_UAM_POSITIONS, appUsers);
+    const positions: Position[] = DEFAULT_UAM_POSITIONS.map((pos: Position): Position => ({
+        ...pos,
+        userCount: userCounts[pos.id] ?? 0
+    }));
+
     return {
-        applicationId,
         appUsers,
-        matrixCounts: countUsersInMatrix(DEFAULT_UAM_POSITIONS, roles, appUsers),
-        positions: DEFAULT_UAM_POSITIONS,
-        roles
+        applicationId,
+        matrix: deriveBooleanMatrix(positions, liveRoles, appUsers),
+        positions,
+        roles: liveRoles
     };
+};
+
+/** Backward-compatible converter: normalizes boolean matrix or legacy numeric matrixCounts (> 0 -> true). */
+const normalizeMatrix = (raw: unknown): MatrixMapping => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return {};
+    }
+
+    const result: MatrixMapping = {};
+
+    for (const [ posId, row ] of Object.entries(raw as Record<string, unknown>)) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) {
+            continue;
+        }
+        result[posId] = {};
+        for (const [ roleId, val ] of Object.entries(row as Record<string, unknown>)) {
+            result[posId][roleId] = typeof val === "boolean" ? val : typeof val === "number" ? val > 0 : false;
+        }
+    }
+
+    return result;
 };
 
 export const readUAMStore = (): UAMStoreInterface => {
@@ -217,12 +320,56 @@ export const readUAMStore = (): UAMStoreInterface => {
         if (!raw) {
             return { baselines: {}, requests: [] };
         }
-        const parsed: Partial<UAMStoreInterface> = JSON.parse(raw) as Partial<UAMStoreInterface>;
+        const parsed: Record<string, unknown> = JSON.parse(raw) as Record<string, unknown>;
+        const rawBaselines: Record<string, unknown> =
+            parsed.baselines && typeof parsed.baselines === "object" && !Array.isArray(parsed.baselines)
+                ? (parsed.baselines as Record<string, unknown>)
+                : {};
+        const baselines: Record<string, UAMAppBaselineInterface> = {};
 
-        return {
-            baselines: parsed.baselines && typeof parsed.baselines === "object" ? parsed.baselines : {},
-            requests: Array.isArray(parsed.requests) ? parsed.requests : []
-        };
+        for (const [ appId, entry ] of Object.entries(rawBaselines)) {
+            if (!entry || typeof entry !== "object") {
+                continue;
+            }
+            const obj: Record<string, unknown> = entry as Record<string, unknown>;
+            const appUsers: AppUserMappingInterface[] = Array.isArray(obj.appUsers)
+                ? (obj.appUsers as AppUserMappingInterface[])
+                : [];
+            const rawPositions: Position[] = Array.isArray(obj.positions)
+                ? (obj.positions as Position[])
+                : DEFAULT_UAM_POSITIONS;
+            const userCounts: Record<string, number> = countUsersByPosition(rawPositions, appUsers);
+
+            baselines[appId] = {
+                appUsers,
+                applicationId: typeof obj.applicationId === "string" ? obj.applicationId : appId,
+                matrix: normalizeMatrix(obj.matrix ?? obj.matrixCounts),
+                positions: rawPositions.map((pos: Position): Position => ({
+                    ...pos,
+                    userCount: userCounts[pos.id] ?? pos.userCount ?? 0
+                })),
+                roles: Array.isArray(obj.roles) ? (obj.roles as Role[]) : []
+            };
+        }
+
+        const rawRequests: unknown[] = Array.isArray(parsed.requests) ? parsed.requests : [];
+        const requests: UAMRequest[] = rawRequests
+            .filter((item: unknown): boolean => Boolean(item) && typeof item === "object")
+            .map((item: unknown): UAMRequest => {
+                const obj: Record<string, unknown> = item as Record<string, unknown>;
+                const matrix: MatrixMapping = normalizeMatrix(obj.matrix ?? obj.matrixCounts);
+                const baselineMatrix: MatrixMapping = obj.baselineMatrix
+                    ? normalizeMatrix(obj.baselineMatrix)
+                    : matrix;
+
+                return {
+                    ...(obj as unknown as UAMRequest),
+                    baselineMatrix,
+                    matrix
+                };
+            });
+
+        return { baselines, requests };
     } catch {
         return { baselines: {}, requests: [] };
     }
@@ -232,32 +379,81 @@ export const writeUAMStore = (store: UAMStoreInterface): void => {
     window.localStorage.setItem(UAM_STORAGE_KEY, JSON.stringify(store));
 };
 
+const rolesEqual = (a: Role[], b: Role[]): boolean =>
+    a.length === b.length && a.every((r: Role, i: number): boolean => r.id === b[i].id && r.name === b[i].name);
+
+/**
+ * Ensures an application baseline exists and synchronizes its X-axis roles strictly with live WSO2IS roles
+ * (removing legacy dummy roles or deleted WSO2IS roles while preserving existing boolean grants).
+ */
 export const ensureAppBaseline = (
     store: UAMStoreInterface,
     applicationId: string,
-    wso2Roles?: Role[]
+    liveRoles?: Role[]
 ): UAMAppBaselineInterface => {
     const existing: UAMAppBaselineInterface | undefined = store.baselines[applicationId];
 
     if (!existing) {
-        return defaultBaselineForApp(applicationId, wso2Roles);
+        return defaultBaselineForApp(applicationId, liveRoles ?? []);
     }
 
-    if (wso2Roles && wso2Roles.length > 0) {
-        const existingRoleIds: Set<string> = new Set(existing.roles.map((role: Role): string => role.id));
-        const hasNewRoles: boolean = wso2Roles.some((role: Role): boolean => !existingRoleIds.has(role.id));
+    if (liveRoles === undefined) {
+        return existing;
+    }
 
-        if (hasNewRoles) {
-            const mergedRoles: Role[] = [
-                ...existing.roles,
-                ...wso2Roles.filter((role: Role): boolean => !existingRoleIds.has(role.id))
-            ];
+    const liveRoleIdSet: Set<string> = new Set(liveRoles.map((role: Role): string => role.id));
+    const hasLegacyDummyRoles: boolean = existing.appUsers.some((user: AppUserMappingInterface): boolean =>
+        user.roleIds.some((rid: string): boolean => LEGACY_DUMMY_ROLE_IDS.has(rid) && !liveRoleIdSet.has(rid))
+    );
+    const hasUnseededUsers: boolean = liveRoles.length > 0 && existing.appUsers.every(
+        (user: AppUserMappingInterface): boolean => user.roleIds.length === 0
+    );
 
-            return { ...existing, roles: mergedRoles };
+    if (rolesEqual(existing.roles, liveRoles) && !hasLegacyDummyRoles && !hasUnseededUsers) {
+        return existing;
+    }
+
+    const nextAppUsers: AppUserMappingInterface[] = existing.appUsers.map(
+        (user: AppUserMappingInterface, index: number): AppUserMappingInterface => {
+            const validExisting: string[] = user.roleIds.filter((rid: string): boolean => liveRoleIdSet.has(rid));
+
+            if (validExisting.length > 0 || liveRoles.length === 0) {
+                return { ...user, roleIds: validExisting };
+            }
+
+            if (hasLegacyDummyRoles || hasUnseededUsers) {
+                return { ...user, roleIds: seedRoleIds(liveRoles, index === 0 ? [ 0, 1 ] : [ 0, 2 ]) };
+            }
+
+            return { ...user, roleIds: [] };
+        }
+    );
+
+    const nextMatrix: MatrixMapping = {};
+    const derivedMatrix: MatrixMapping = deriveBooleanMatrix(existing.positions, liveRoles, nextAppUsers);
+    const userCounts: Record<string, number> = countUsersByPosition(existing.positions, nextAppUsers);
+
+    for (const position of existing.positions) {
+        nextMatrix[position.id] = {};
+        for (const role of liveRoles) {
+            const storedVal: boolean | undefined = existing.matrix[position.id]?.[role.id];
+
+            nextMatrix[position.id][role.id] = storedVal !== undefined
+                ? storedVal
+                : (derivedMatrix[position.id]?.[role.id] ?? false);
         }
     }
 
-    return existing;
+    return {
+        ...existing,
+        appUsers: nextAppUsers,
+        matrix: nextMatrix,
+        positions: existing.positions.map((pos: Position): Position => ({
+            ...pos,
+            userCount: userCounts[pos.id] ?? 0
+        })),
+        roles: liveRoles
+    };
 };
 
 export interface UAMActionParamsInterface {
@@ -270,7 +466,7 @@ export interface UAMActionParamsInterface {
 
 /**
  * Applies UAM state transitions including Hierarchical Step-by-Step Return:
- * AO N -> AO (N-1) -> ... -> AO 1 -> Drafter UAM (step 0).
+ * AO N to AO (N-1) to ... to AO 1 to Drafter UAM (step 0).
  */
 export const applyUAMAction = (request: UAMRequest, params: UAMActionParamsInterface): UAMRequest => {
     const now: string = new Date().toISOString();
@@ -418,9 +614,24 @@ export const uamRequestCsv = (request: UAMRequest): string => {
             ...request.positions.map((position: Position): string[] => [
                 position.id,
                 position.name,
-                ...request.roles.map((role: Role): string =>
-                    String(request.matrixCounts[position.id]?.[role.id] ?? 0)
-                )
+                ...request.roles.map((role: Role): string => {
+                    const granted: boolean = Boolean(request.matrix[position.id]?.[role.id]);
+                    const diff: MatrixDiffStatus = getCellDiff(
+                        request.baselineMatrix,
+                        request.matrix,
+                        position.id,
+                        role.id
+                    );
+
+                    if (diff === "GRANTED") {
+                        return "Granted (Ditambahkan)";
+                    }
+                    if (diff === "REVOKED") {
+                        return "Not Granted (Dicabut)";
+                    }
+
+                    return granted ? "Granted" : "Not Granted";
+                })
             ])
         ];
 

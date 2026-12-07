@@ -4,6 +4,7 @@ import {
     getActivePeriodInfo,
     isUAMConfigured,
     isUARConfigured,
+    matchesActivePeriod,
     picUserLabel
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { UAMRequest, readUAMStore } from "../uam/model";
@@ -128,8 +129,8 @@ export const loadLiveGovernanceSummaries = (
         (app): AppComplianceSummaryInterface => {
             const uamOk: boolean = isUAMConfigured(app.pic);
             const uarOk: boolean = isUARConfigured(app.pic);
-            const uamPeriod: ActivePeriodInfoInterface | null = uamOk ? getActivePeriodInfo(app.pic.uamSchedule) : null;
-            const uarPeriod: ActivePeriodInfoInterface | null = uarOk ? getActivePeriodInfo(app.pic.uarSchedule) : null;
+            const uamPeriod: ActivePeriodInfoInterface | null = uamOk ? getActivePeriodInfo(app.pic.uamPeriodType) : null;
+            const uarPeriod: ActivePeriodInfoInterface | null = uarOk ? getActivePeriodInfo(app.pic.uarPeriodType) : null;
             const appUam = uamRequests.filter((r: UAMRequest): boolean => r.applicationId === app.id);
             const appUar = uarCampaigns.filter((c: ReviewRequestInterface): boolean => c.application === app.id);
 
@@ -139,14 +140,14 @@ export const loadLiveGovernanceSummaries = (
                 totalRequests: appUam.length + appUar.length,
                 uamActiveLabel: uamPeriod?.label,
                 uamActivePeriodMissing: Boolean(
-                    uamPeriod?.isScheduledNow &&
-                    !appUam.some((r: UAMRequest) => r.reviewYear === uamPeriod.year && r.reviewPeriod === uamPeriod.period)
+                    uamPeriod &&
+                    !appUam.some((r: UAMRequest) => matchesActivePeriod(r.reviewYear, r.reviewPeriod, uamPeriod))
                 ),
                 uamConfigured: uamOk,
                 uarActiveLabel: uarPeriod?.label,
                 uarActivePeriodMissing: Boolean(
-                    uarPeriod?.isScheduledNow &&
-                    !appUar.some((c: ReviewRequestInterface) => c.year === uarPeriod.year && c.period === uarPeriod.period)
+                    uarPeriod &&
+                    !appUar.some((c: ReviewRequestInterface) => matchesActivePeriod(c.year, c.period, uarPeriod))
                 ),
                 uarConfigured: uarOk
             };

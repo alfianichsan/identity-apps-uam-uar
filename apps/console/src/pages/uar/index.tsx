@@ -21,9 +21,10 @@ import {
     ActivePeriodInfoInterface,
     ApprovalStep,
     PICAssignment,
-    formatScheduleSummary,
+    formatPeriodType,
     getActivePeriodInfo,
     isUARConfigured,
+    matchesActivePeriod,
     picStorageKey,
     picUserLabel,
     readPICAssignment
@@ -178,14 +179,14 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     );
 
     const activePeriod: ActivePeriodInfoInterface | null = selectedApp
-        ? getActivePeriodInfo(selectedApp.pic.uarSchedule)
+        ? getActivePeriodInfo(selectedApp.pic.uarPeriodType)
         : null;
 
     const hasActivePeriodCampaign: boolean = Boolean(
         activePeriod &&
         appRequests.some(
             (entry: ReviewRequestInterface): boolean =>
-                entry.year === activePeriod.year && entry.period === activePeriod.period
+                matchesActivePeriod(entry.year, entry.period, activePeriod)
         )
     );
 
@@ -386,7 +387,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         { entry.pic.bpoSteps.length } tahap BPO
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary" display="block" sx={ { mb: 2 } }>
-                                        Jadwal: { formatScheduleSummary(entry.pic.uarSchedule) }
+                                        Tipe Periode: { formatPeriodType(entry.pic.uarPeriodType) }
                                     </Typography>
                                     <Button
                                         variant="contained"
@@ -424,27 +425,28 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         <Box flexGrow={ 1 }>
                             <Typography variant="h5">{ selectedApp.name }</Typography>
                             <Typography variant="caption" color="text.secondary">
-                                Jadwal UAR: { formatScheduleSummary(selectedApp.pic.uarSchedule) }
+                                Tipe Periode UAR: { formatPeriodType(selectedApp.pic.uarPeriodType) }
                             </Typography>
                         </Box>
                         <Chip label={ `${selectedApp.pic.bpoSteps.length} Tahap BPO` } />
                     </Row>
 
-                    { /* FR-05 / FRS-M4-02: Alert severity="info" berbasis jadwal aktif Quarterly/Monthly */ }
-                    { activePeriod?.isScheduledNow && !hasActivePeriodCampaign && (
+                    { /* FR-05 / FRS-M4-02: Alert severity="info" berbasis kalender berjalan (Quarterly / Monthly) */ }
+                    { activePeriod && !hasActivePeriodCampaign && (
                         <Alert
                             severity="info"
                             data-componentid="uar-active-period-alert"
                             action={
                                 activeActor.role === "DRAFTER_UAR" && !request ? (
                                     <Button color="inherit" size="small" onClick={ startCreate }>
-                                        Buat Campaign { activePeriod.label }
+                                        Buat Campaign { activePeriod.periodKey }
                                     </Button>
                                 ) : undefined
                             }
                         >
-                            Belum ada pengajuan review UAR untuk aplikasi <strong>{ selectedApp.name }</strong> pada
-                            periode aktif <strong>{ activePeriod.label }</strong> (batas waktu: { activePeriod.dueDate }).
+                            Belum ada pengajuan review UAR untuk aplikasi <strong>{ selectedApp.name }</strong> pada{ " " }
+                            { activePeriod.periodType === "QUARTERLY" ? "kuartal berjalan" : "bulan berjalan" }{ " " }
+                            <strong>{ activePeriod.label }</strong>.
                         </Alert>
                     ) }
 

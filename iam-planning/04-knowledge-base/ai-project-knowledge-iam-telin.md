@@ -69,7 +69,7 @@
   - **Mutual Exclusion / Segregation of Duties (SoD):**
     - **UAM:** `Drafter UAM` cannot appear in `AO 1..N`, and vice versa (`Drafter UAM ∩ {AO 1..N} = ∅`); no duplicate user across `AO 1..N`.
     - **UAR:** `Drafter UAR` cannot appear in `BPO 1..N`, and vice versa (`Drafter UAR ∩ {BPO 1..N} = ∅`); no duplicate user across `BPO 1..N`.
-  - Minimum 1 step required for active AO and BPO sequences; UAM and UAR schedules (**Set Waktu**: `QUARTERLY` Q1–Q4 or `MONTHLY`) are configured independently per application.
+  - Minimum 1 step required for active AO and BPO sequences; UAM and UAR period types (**Set Waktu**: `uamPeriodType` / `uarPeriodType` = `"QUARTERLY" | "MONTHLY"` saja, tanpa pemilih kuartal/bulan spesifik) are configured independently per application, and active period alerts are evaluated automatically against the current calendar quarter or month (`YYYY-MM`).
   - Interactive controls allow inserting steps (`+`), deleting steps (`×`), and shifting steps left/right (`← Geser kiri` / `Geser kanan →`).
 
 ### 4.2. User Access Management (`console/uam`)
@@ -149,6 +149,8 @@ export interface PICAssignment {
       "bpo": "user-uuid-2",
       "drafterUAM": "user-uuid-3",
       "drafterUAR": "user-uuid-4",
+      "uamPeriodType": "QUARTERLY",
+      "uarPeriodType": "MONTHLY",
       "aoSteps": [
           { "id": "ao-step-1", "userId": "user-uuid-1" }
       ],
@@ -246,6 +248,9 @@ Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL pada Fase 2 (be
   - `[DONE] Step 3`: Implementasi SoD Mutual Exclusion dua arah (`excludeUserIds` pada `ApplicationPICUserPicker` + `findPICSoDConflict`) dan konfigurasi **Set Waktu** terpisah (`QUARTERLY` Q1–Q4 & `MONTHLY` 1–12) untuk UAM & UAR pada `application-pic.tsx` & `application-pic-model.ts` dengan backward compatibility `picStorageKey`.
   - `[DONE] Step 4`: Implementasi clickable Modul UAM (`wso2-console:uam-state:v1`): filter aplikasi terkonfigurasi UAM, `<Alert severity="info">` jadwal aktif, Matriks X-Y interaktif (`Position × Role`), Direct User Deactivation tanpa interupsi Position/Role, serta Approval & Return berjenjang (`AO N → ... → AO 1 → Drafter UAM`) + CSV handover IT Telin.
   - `[DONE] Step 5`: Implementasi clickable Modul UAR (`wso2-console:uar-state:v1`: filter aplikasi terkonfigurasi UAR, `<Alert severity="info">` periode aktif, Populate dari baseline UAM dengan `appAccessStatus: ACTIVE | INACTIVE`, 12 rekomendasi + justifikasi + NDE, Return berjenjang `BPO N → ... → BPO 1 → Drafter UAR`, CSV handover IT Telin) dan penyambungan Executive Summary (`wso2-console:exec-summary-prefs:v1`) ke data live `localStorage` PIC + UAM + UAR. Fase 1 Frontend Clickable Prototype **100% selesai & terverifikasi** (`eslint` 0 error, `tsc --noEmit` 0 error pada file proyek, smoke test 5/5 lulus).
+  - `[DONE] Revisi Set Waktu (Simplified Period Type)`: Menyederhanakan konfigurasi **Set Waktu** di Tab `UAM UAR` agar hanya menyimpan `uamPeriodType` & `uarPeriodType` (`"QUARTERLY" | "MONTHLY"`), menghapus seluruh selector kuartal (`Q1–Q4`) & bulan (`Jan–Des`), menjaga *backward-compatibility* `readPICAssignment` terhadap payload `localStorage` lama, menghitung periode aktif & `<Alert severity="info">` di UAM/UAR/Executive Summary otomatis dari kalender berjalan (`Q1..Q4` / `YYYY-MM`), serta menyinkronkan seluruh dokumen `iam-planning/` dan DDL usulan (`uam_period_type`, `uar_period_type` pada `application_pic_config`).
+  - `[DONE] Revisi Sumbu X Matriks UAM Dinamis (WSO2IS Live Roles)`: Menghapus `DEFAULT_UAM_ROLES` dummy pada `apps/console/src/pages/uam/model.ts` & `index.tsx`; mengganti pengambilan role aplikasi menjadi `useGetApplication` + `useGetRolesList` (mendukung audience `APPLICATION` maupun `ORGANIZATION` serta adaptif SCIM2 v2/v3) lengkap dengan *loading/error/empty state*, sinkronisasi otomatis role baru/dihapus tanpa fallback dummy, serta pembaruan baseline hanya setelah AO Final `Approved`.
+  - `[DONE] Revisi Matriks UAM Boolean RBAC (Checkbox Grant/Revoke)`: Mengganti stepper angka (`- / +`) dan `matrixCounts` pada `apps/console/src/pages/uam/` menjadi pemetaan boolean (`matrix: Record<string, Record<string, boolean>>` dengan Oxygen UI `Checkbox`), menyimpan `baselineMatrix` + `changeItems` (`GRANT` / `REVOKE`) beserta highlight `Ditambahkan` / `Dicabut` untuk review AO `1..N`, memindahkan jumlah user menjadi badge *read-only* `userCount` di kolom Position, menjaga migrasi otomatis data `matrixCounts` lama di `readUAMStore`, serta menyinkronkan seluruh dokumen `iam-planning/`.
 - **DO'S:**
   - Preserve `picStorageKey` structure (`wso2-console:application-pic-demo:v1:...`), `PICAssignment` schema, and validation parser (`readPICAssignment`) to prevent breaking user assignments stored in developer/staging browsers.
   - Retain `#tab=application-pic`, `data-tabid="application-pic"`, `data-componentid="application-pic"`, and Oxygen UI / Semantic UI component styling consistency even though the visible tab/header label is **"UAM UAR"**.

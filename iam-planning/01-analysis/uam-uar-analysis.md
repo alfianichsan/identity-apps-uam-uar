@@ -41,8 +41,9 @@ Salah satu klarifikasi domain paling krusial pada IAM-Telin adalah bahwa modul *
 2. **Master Position / Jabatan & Mapping Group (Sumber HRIS & Tabel Existing `shared_added_table.sql`):**
    - Data karyawan, jabatan (`position_code`, `position_short_name`, `position_long_name`), unit/divisi, tanggal efektif jabatan (`position_effective_date`), dan tanggal pensiun (`retirement_date`) sudah tersedia pada tabel eksisting **`public.hr_user`**.
    - Relasi jabatan ke IAM Group sudah tersedia pada tabel eksisting **`public.position_group_mapping`** (`position_code` ↔ `group_id`) beserta audit trigger **`public.position_group_mapping_history`**.
-3. **Peran Modul UAM untuk Matriks X-Y:**
-   - Memetakan **Position (sumbu Y / baris dari `hr_user.position_code`)** terhadap **Role Aplikasi (sumbu X / kolom dari WSO2IS Application Roles)** dalam bentuk **Tabel Matriks X-Y** serta mengelola pengajuan perubahan akses role untuk disetujui secara berjenjang oleh **Application Owner (`AO 1..N`)**.
+3. **Peran Modul UAM untuk Matriks X-Y Boolean RBAC:**
+   - Memetakan **Position (sumbu Y / baris dari `hr_user.position_code`, dengan metadata *read-only* `userCount`)** terhadap **Role Aplikasi (sumbu X / kolom dari WSO2IS Application Roles)** dalam bentuk **Tabel Matriks X-Y berbasis Checkbox (`Granted` / `Not Granted`)** — bukan pengatur jumlah angka.
+   - Drafter UAM mencentang (`GRANT` / `Ditambahkan`) atau menghapus centang (`REVOKE` / `Dicabut`) hak akses role per Position untuk ditinjau secara visual (diff terhadap baseline) dan disetujui secara berjenjang oleh **Application Owner (`AO 1..N`)**. Setelah berstatus **`Approved`**, mapping boolean inilah yang menjadi **baseline resmi (`position_role_matrix`)** yang ditarik ke modul **UAR** untuk mendeteksi kesesuaian akses user (`OK according to assignment` vs `Delete because it does not match UAM`).
 
 #### Model 2 — Direct Application User Mapping (`User ↔ Application`)
 - Selain pemetaan lewat jabatan dan role, entitas **User juga ter-mapping secara langsung dengan Application** pada tabel eksisting **`public.iam_user_application_access`** (`user_id`, `client_id`, `is_enabled`, `remarks`, `updated_at`).
@@ -109,13 +110,13 @@ Admin IAM mengatur PIC dan **Set Waktu (Schedule)** secara terpisah antara jalur
 flowchart TD
     Start(["Admin IAM membuka Application Detail -> Tab UAM UAR"]) --> Load["Muat konfigurasi PIC & Schedule aplikasi"]
     Load --> ConfigUAM["Bagian UAM: Pilih Drafter UAM + Urutan AO 1..N (SCIM2 User Picker)"]
-    ConfigUAM --> SchedUAM["Bagian UAM: Set Waktu (Quarterly Q1-Q4 atau Monthly + Batas Waktu)"]
+    ConfigUAM --> SchedUAM["Bagian UAM: Pilih Tipe Periode (Quarterly atau Monthly)"]
     SchedUAM --> ConfigUAR["Bagian UAR: Pilih Drafter UAR + Urutan BPO 1..N (SCIM2 User Picker)"]
-    ConfigUAR --> SchedUAR["Bagian UAR: Set Waktu (Quarterly Q1-Q4 atau Monthly + Batas Waktu)"]
-    SchedUAR --> Validate{"Validasi User SCIM2, SoD Mutual Exclusion (Drafter vs AO/BPO), Min 1 Step & Jadwal?"}
+    ConfigUAR --> SchedUAR["Bagian UAR: Pilih Tipe Periode (Quarterly atau Monthly)"]
+    SchedUAR --> Validate{"Validasi User SCIM2, SoD Mutual Exclusion (Drafter vs AO/BPO), Min 1 Step & Tipe Periode?"}
     Validate -- "Tidak" --> Err["Tampilkan Pesan Validasi"]
     Err --> ConfigUAM
-    Validate -- "Ya" --> Save["Simpan Konfigurasi PIC + Schedule + Catat Riwayat Perubahan"]
+    Validate -- "Ya" --> Save["Simpan Konfigurasi PIC + Tipe Periode + Catat Riwayat Perubahan"]
     Save --> Unlock["Aplikasi Muncul di Daftar UAM dan/atau UAR Sesuai Modul Terkonfigurasi"]
     Unlock --> End(["Selesai"])
 ```
@@ -131,15 +132,15 @@ sequenceDiagram
     participant DB as Governance DB
 
     Admin->>UI: Buka Application Detail -> Tab UAM UAR
-    UI->>API: GET /applications/{appId}/pic (termasuk schedule UAM & UAR)
-    API->>DB: Query application_pic_config, pic_approval_steps, application_governance_schedule
+    UI->>API: GET /applications/{appId}/pic (termasuk uamPeriodType & uarPeriodType)
+    API->>DB: Query application_pic_config, pic_approval_steps
     DB-->>API: Konfigurasi saat ini + version
-    API-->>UI: Render Drafter, AO 1..N, BPO 1..N, Schedule UAM & UAR
+    API-->>UI: Render Drafter, AO 1..N, BPO 1..N, Tipe Periode UAM & UAR
     Admin->>UI: Cari user Drafter / AO / BPO
     UI->>WSO2: GET /scim2/Users?filter=userName co "..."
     WSO2-->>UI: Daftar user SCIM2 valid
-    Admin->>UI: Set Waktu UAM (Quarterly/Monthly) & UAR (Quarterly/Monthly) lalu Simpan
-    UI->>API: PUT /applications/{appId}/pic (PIC + Schedule + version)
+    Admin->>UI: Pilih Tipe Periode UAM & UAR (Quarterly / Monthly) lalu Simpan
+    UI->>API: PUT /applications/{appId}/pic (PIC + uamPeriodType + uarPeriodType + version)
     API->>DB: Simpan atomik + Insert pic_config_audit_logs
     DB-->>API: Sukses (version + 1)
     API-->>UI: 200 OK & perbarui tabel Riwayat Perubahan
@@ -155,11 +156,11 @@ sequenceDiagram
 flowchart TD
     Start(["Drafter UAM / AO membuka Sidebar: UAM & UAR -> UAM"]) --> FilterApp["Filter Daftar Aplikasi: Hanya Aplikasi dengan Konfigurasi UAM Lengkap"]
     FilterApp --> SelectApp["Pilih Aplikasi -> Buka Detail Aplikasi UAM"]
-    SelectApp --> CheckSched{"Sudah Ada Request UAM pada Periode Aktif (Quarterly/Monthly)?"}
+    SelectApp --> CheckSched{"Sudah Ada Request UAM pada Periode Kalender Berjalan (Kuartal saat ini jika Quarterly / YYYY-MM saat ini jika Monthly)?"}
     CheckSched -- "Belum Ada" --> ShowAlert["Tampilkan Alert severity=info di Bagian Atas Halaman Detail Aplikasi"]
-    CheckSched -- "Sudah Ada" --> RenderMatrix["Tampilkan Tabel Matriks X-Y (Position Baris x Role Kolom)"]
+    CheckSched -- "Sudah Ada" --> RenderMatrix["Tampilkan Tabel Matriks X-Y Boolean (Checkbox Position x Role WSO2IS)"]
     ShowAlert --> RenderMatrix
-    RenderMatrix --> Draft["Drafter UAM Membuat / Mengedit Draft Request UAM"]
+    RenderMatrix --> Draft["Drafter UAM Centang / Hapus Centang Role per Position (Diff: Ditambahkan / Dicabut)"]
     Draft --> Submit{"Simpan Draft atau Submit ke AO?"}
     Submit -- "Simpan Draft" --> StatusDraft["Status: Draft"]
     StatusDraft --> Draft
@@ -275,7 +276,7 @@ stateDiagram-v2
 flowchart TD
     Start(["Drafter UAR / BPO membuka Sidebar: UAM & UAR -> UAR"]) --> FilterApp["Filter Daftar Aplikasi: Hanya Aplikasi dengan Konfigurasi UAR Lengkap"]
     FilterApp --> SelectApp["Pilih Aplikasi -> Buka Detail Aplikasi UAR"]
-    SelectApp --> CheckSched{"Sudah Ada Campaign UAR pada Periode Aktif (Quarterly/Monthly)?"}
+    SelectApp --> CheckSched{"Sudah Ada Campaign UAR pada Periode Kalender Berjalan (Kuartal saat ini jika Quarterly / YYYY-MM saat ini jika Monthly)?"}
     CheckSched -- "Belum Ada" --> ShowAlert["Tampilkan Alert severity=info di Bagian Atas Halaman Detail Aplikasi"]
     CheckSched -- "Sudah Ada" --> ListCampaign["Tampilkan Daftar Campaign UAR Aplikasi"]
     ShowAlert --> ListCampaign

@@ -6,7 +6,7 @@
 > **Catatan Scope Fase Saat Ini (IAM-Telin):**
 > - **AO = Application Owner**, **BPO = Business Process Owner**.
 > - Workflow UAM dan UAR berhenti pada status **`Approved`** sebagai dasar **eksekusi manual oleh tim IT Telin** (endpoint Domain 5 *Remediation Execution* dicatat sebagai *future phase / optional*).
-> - Endpoint PIC (`GET/PUT /api/uam-uar/v1/applications/{applicationId}/pic`) turut direncanakan menyimpan konfigurasi jadwal (*Set Waktu*: `QUARTERLY` Q1–Q4 / `MONTHLY`) secara terpisah untuk UAM dan UAR (lihat [requirement.md](./requirement.md)).
+> - Endpoint PIC (`GET/PUT /api/uam-uar/v1/applications/{applicationId}/pic`) turut menyimpan tipe periode jadwal (*Set Waktu*: `uamPeriodType` & `uarPeriodType` bernilai `"QUARTERLY" | "MONTHLY"`, tanpa pilihan kuartal/bulan spesifik) secara terpisah untuk UAM dan UAR (lihat [requirement.md](./requirement.md)).
 
 ---
 
@@ -20,7 +20,7 @@ Proyek **IAM-Telin** menggunakan pola **Hybrid API Architecture** agar tidak men
 ### Referensi Arsitektur Custom Backend API pada WSO2IS v7.3.x (3 Opsi Resmi)
 
 1. **Opsi 1 — Custom JAX-RS Webapp (`.war`) di Embedded Tomcat WSO2IS:** Deploy file `.war` ke `repository/deployment/server/webapps/` dengan pengamanan **WSO2IS OAuth2 Valve** (`[resource.access_control]` di `deployment.toml`) dan koneksi PostgreSQL via **JNDI Datasource**. Cocok bila ingin satu runtime tanpa server tambahan, namun terikat pada siklus upgrade biner WSO2IS.
-2. **Opsi 2 — WSO2 Micro Integrator (MI) sebagai BFF & API Layer *(Rekomendasi Utama)*:** Memisahkan layanan API `/api/uam-uar/v1/*` tanpa menyentuh biner WSO2IS; melakukan orkestrasi SCIM 2.0 WSO2IS + HRIS + query langsung ke PostgreSQL (`shared_added_table.sql` + 12 tabel governance) secara *upgrade-safe*.
+2. **Opsi 2 — WSO2 Micro Integrator (MI) sebagai BFF & API Layer *(Rekomendasi Utama)*:** Memisahkan layanan API `/api/uam-uar/v1/*` tanpa menyentuh biner WSO2IS; melakukan orkestrasi SCIM 2.0 WSO2IS + HRIS + query langsung ke PostgreSQL (`shared_added_table.sql` + 11 tabel governance) secara *upgrade-safe*.
 3. **Opsi 3 — Standalone Backend Service (Spring Boot / Node.js):** Layanan REST independen yang memvalidasi Console Bearer token melalui **WSO2IS OAuth2 Introspection (`/oauth2/introspect`)** atau **JWKS (`/oauth2/jwks`)** dan terhubung langsung ke PostgreSQL untuk state machine approval/return berjenjang yang kompleks.
 
 **Autentikasi & Otorisasi:** Seluruh panggilan ke **API Reuse** maupun **API Needed** menggunakan header `Authorization: Bearer <WSO2IS_ACCESS_TOKEN>` dari sesi `AsgardeoSPAClient` Console. Backend memvalidasi token dan mencocokkan `sub` (WSO2 User ID) terhadap tabel `application_pic_config` & `pic_approval_steps`.
@@ -104,6 +104,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "permissions": { "canView": true, "canUpdate": true },
   "drafterUAM": "u-uuid-3",
   "drafterUAR": "u-uuid-4",
+  "uamPeriodType": "MONTHLY",
+  "uarPeriodType": "QUARTERLY",
   "aoSteps": [
     { "id": "step-ao-1", "stepOrder": 1, "userId": "u-uuid-1" },
     { "id": "step-ao-2", "stepOrder": 2, "userId": "u-uuid-5" }
@@ -122,16 +124,18 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```
 
 ##### 1.2. `PUT /api/uam-uar/v1/applications/{applicationId}/pic`
-- **Keperluan API:** Membuat atau memperbarui seluruh susunan PIC aplikasi dan **Set Waktu (`uamSchedule` / `uarSchedule`)** secara atomik dengan **Validasi Segregation of Duties (SoD) / Mutual Exclusion** (`FRS-M1-02`), validasi user WSO2IS SCIM2 non-`demo-*`, minimal 1 step per jalur aktif, cek `version` (*optimistic locking*), dan pencatatan audit otomatis. Menggantikan `window.localStorage.setItem(storageKey, ...)` di `application-pic.tsx`.
+- **Keperluan API:** Membuat atau memperbarui seluruh susunan PIC aplikasi dan **Tipe Periode (`uamPeriodType` / `uarPeriodType`: `"QUARTERLY" | "MONTHLY"`)** secara atomik dengan **Validasi Segregation of Duties (SoD) / Mutual Exclusion** (`FRS-M1-02`), validasi user WSO2IS SCIM2 non-`demo-*`, minimal 1 step per jalur aktif, cek `version` (*optimistic locking*), dan pencatatan audit otomatis. Menggantikan `window.localStorage.setItem(storageKey, ...)` di `application-pic.tsx`.
 - **Validasi Backend SoD (Wajib):**
   - Menolak payload dengan **`422 Unprocessable Entity` / `400 Bad Request`** jika `drafterUAM` muncul di `aoSteps`, jika ada `userId` duplikat antar `aoSteps`, jika `drafterUAR` muncul di `bpoSteps`, atau jika ada `userId` duplikat antar `bpoSteps`.
-- **Tabel Database Terkait:** `application_pic_config`, `application_governance_schedule`, `pic_approval_steps`, `pic_config_audit_logs`.
+- **Tabel Database Terkait:** `application_pic_config`, `pic_approval_steps`, `pic_config_audit_logs`.
 - **Contoh Request:**
 ```json
 {
   "version": 3,
   "drafterUAM": "u-uuid-3",
   "drafterUAR": "u-uuid-4",
+  "uamPeriodType": "MONTHLY",
+  "uarPeriodType": "QUARTERLY",
   "aoSteps": [
     { "stepOrder": 1, "userId": "u-uuid-1" },
     { "stepOrder": 2, "userId": "u-uuid-5" }
@@ -139,9 +143,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "bpoSteps": [
     { "stepOrder": 1, "userId": "u-uuid-2" },
     { "stepOrder": 2, "userId": "u-uuid-6" }
-  ],
-  "uamSchedule": { "frequency": "MONTHLY", "selectedPeriods": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "dueDayOfPeriod": 25, "isActive": true },
-  "uarSchedule": { "frequency": "QUARTERLY", "selectedPeriods": ["Q1", "Q2", "Q3", "Q4"], "dueDayOfPeriod": 15, "isActive": true }
+  ]
 }
 ```
 - **Contoh Response (`200 OK`, `409 Conflict` bila `version` usang, atau `422 Unprocessable Entity` bila melanggar SoD):**
@@ -181,7 +183,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 
 | Method | Endpoint | Keperluan Utama | Halaman Konsumen |
 | :---: | :--- | :--- | :--- |
-| `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks aktif `Position × Role` beserta jumlah user unik per sel. | `console/uam` |
+| `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks boolean aktif `Position × Role` (`granted: true/false`) beserta metadata `userCount` per Position. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/applications/{applicationId}/users` | Mengambil daftar user yang ter-mapping langsung pada aplikasi beserta status `ACTIVE`/`INACTIVE` (`iam_user_application_access`) dan posisi/role utuhnya. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests` | Mengambil daftar tiket/request UAM dengan filter aplikasi, status, tipe (`MATRIX_REVIEW`, `ACCESS_CHANGE`, `USER_APP_STATUS_CHANGE`), dan peran user login. | `console/uam` |
 | `POST` | `/api/uam-uar/v1/uam/requests` | Membuat tiket UAM baru (`Draft` atau langsung `Pending` ke AO Step 1), termasuk penonaktifan/pengaktifan user langsung di aplikasi (FR-06). | `console/uam` |
@@ -192,8 +194,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 #### Rincian Endpoint Domain 2
 
 ##### 2.1. `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix`
-- **Keperluan API:** Membangun matriks silang `Position × Role` aplikasi dengan menggabungkan baseline `position_role_matrix`, data role aplikasi dari WSO2IS (`/scim2/v2/Roles`), dan jumlah user unik per kombinasi jabatan-role. Dipanggil oleh Drafter UAM atau AO saat membuka aplikasi atau membuat pengajuan baru. Menggantikan fungsi client-side `buildMatrix()` atas data mock `applications` di `apps/console/src/pages/uam/model.ts`.
-- **Tabel Database Terkait:** `position_role_matrix` *(+ live read WSO2IS `/scim2/v2/Roles` & `/scim2/v3/Roles/{id}`)*.
+- **Keperluan API:** Membangun matriks silang RBAC **boolean** (`Granted` / `Not Granted`) antara `Position` (`public.hr_user` / `position_role_matrix`) dan `Role` resmi aplikasi dari WSO2IS (`GET /api/server/v1/applications/{id}` + `/scim2/v2|v3/Roles`), disertai metadata *read-only* `userCount` per Position. Dipanggil oleh Drafter UAM atau AO saat membuka detail aplikasi atau membuat pengajuan baru. Menggantikan `deriveBooleanMatrix()` atas `localStorage` di `apps/console/src/pages/uam/model.ts`.
+- **Tabel Database Terkait:** `position_role_matrix`, `public.hr_user` *(+ live read WSO2IS Application & Roles API)*.
 - **Contoh Response (`200 OK`):**
 ```json
 {
@@ -204,8 +206,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   ],
   "rows": [
     {
-      "position": { "id": "POS-101", "name": "Finance Analyst", "unit": "Finance" },
-      "counts": { "role-uuid-1": 12, "role-uuid-2": 4 }
+      "position": { "id": "POS-101", "name": "Finance Analyst", "unit": "Finance", "userCount": 12 },
+      "grants": { "role-uuid-1": true, "role-uuid-2": false }
     }
   ]
 }
@@ -267,7 +269,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ##### 2.3. `POST /api/uam-uar/v1/uam/requests`
 - **Keperluan API:** Memungkinkan **Drafter UAM** aplikasi membuat tiket UAM baru untuk: (a) review matriks (`MATRIX_REVIEW`), (b) perubahan akses role (`ACCESS_CHANGE`), atau (c) **penonaktifan/pengaktifan user langsung pada aplikasi (`USER_APP_STATUS_CHANGE`) tanpa menyentuh `Position` maupun `Role`** (`positionCode: null`, `wso2RoleId: null`), lalu menyimpannya sebagai `Draft` atau langsung mengajukannya (`Pending` ke AO Step 1). Backend memvalidasi pemanggil adalah `drafter_uam_user_id` dan menyalin `total_steps` dari `pic_approval_steps`. Menggantikan `saveDraft()` di `uam/index.tsx`.
 - **Tabel Database Terkait:** `uam_request`, `uam_request_items`, `uam_approval_logs`, `application_pic_config`, `pic_approval_steps`.
-- **Contoh Request A (`MATRIX_REVIEW`):**
+- **Contoh Request A (`MATRIX_REVIEW` — Perubahan Boolean `GRANT` / `REVOKE`):**
 ```json
 {
   "applicationId": "a1b2c3d4-app-01",
@@ -275,17 +277,18 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "requestType": "MATRIX_REVIEW",
   "reviewYear": "2026",
   "reviewPeriod": "Q4",
-  "dueDate": "2026-12-15",
+  "dueDate": "2026-12-31",
   "submitImmediately": true,
   "items": [
     {
       "itemType": "MATRIX_CELL",
       "positionCode": "POS-101",
       "positionName": "Finance Analyst",
-      "wso2RoleId": "role-uuid-1",
-      "roleNameSnapshot": "Viewer",
-      "changeAction": "SNAPSHOT",
-      "userCountSnapshot": 12
+      "wso2RoleId": "role-uuid-2",
+      "roleNameSnapshot": "Editor",
+      "changeAction": "GRANT",
+      "baselineGranted": false,
+      "proposedGranted": true
     }
   ]
 }
@@ -344,8 +347,11 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "itemType": "MATRIX_CELL",
       "positionId": "POS-101",
       "positionName": "Finance Analyst",
-      "wso2RoleId": "role-uuid-1",
-      "roleNameSnapshot": "Viewer",
+      "wso2RoleId": "role-uuid-2",
+      "roleNameSnapshot": "Editor",
+      "changeAction": "GRANT",
+      "baselineGranted": false,
+      "proposedGranted": true
       "userCountSnapshot": 12,
       "executionStatus": "NOT_STARTED"
     }
@@ -375,7 +381,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```json
 {
   "action": "RETURN",
-  "remarks": "Mohon AO 1 mengklarifikasi jumlah user Editor pada posisi POS-101 sebelum disetujui AO 2."
+  "remarks": "Mohon AO 1 mengklarifikasi pemberian (GRANT) role Editor pada posisi POS-101 sebelum disetujui AO 2."
 }
 ```
 - **Contoh Response (`200 OK` — mundur dari Step 2 ke Step 1):**
