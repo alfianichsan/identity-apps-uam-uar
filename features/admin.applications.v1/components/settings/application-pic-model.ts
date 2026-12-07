@@ -86,7 +86,7 @@ export const emptyAssignment = (): PICAssignment => ({
     drafterUAR: "",
     history: [],
     uamPeriodType: "QUARTERLY",
-    uarPeriodType: "QUARTERLY",
+    uarPeriodType: "MONTHLY",
     users: {}
 });
 
@@ -462,7 +462,7 @@ export const readPICAssignment = (raw: string | null): PICAssignment => {
         drafterUAR: (data.drafterUAR as string) || "",
         history: normalizedHistory,
         uamPeriodType: extractPeriodType(data.uamPeriodType) ?? extractPeriodType(data.uamSchedule) ?? "QUARTERLY",
-        uarPeriodType: extractPeriodType(data.uarPeriodType) ?? extractPeriodType(data.uarSchedule) ?? "QUARTERLY",
+        uarPeriodType: extractPeriodType(data.uarPeriodType) ?? extractPeriodType(data.uarSchedule) ?? "MONTHLY",
         users
     };
 };

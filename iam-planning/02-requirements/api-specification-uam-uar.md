@@ -20,7 +20,7 @@ Proyek **IAM-Telin** menggunakan pola **Hybrid API Architecture** agar tidak men
 ### Referensi Arsitektur Custom Backend API pada WSO2IS v7.3.x (3 Opsi Resmi)
 
 1. **Opsi 1 — Custom JAX-RS Webapp (`.war`) di Embedded Tomcat WSO2IS:** Deploy file `.war` ke `repository/deployment/server/webapps/` dengan pengamanan **WSO2IS OAuth2 Valve** (`[resource.access_control]` di `deployment.toml`) dan koneksi PostgreSQL via **JNDI Datasource**. Cocok bila ingin satu runtime tanpa server tambahan, namun terikat pada siklus upgrade biner WSO2IS.
-2. **Opsi 2 — WSO2 Micro Integrator (MI) sebagai BFF & API Layer *(Rekomendasi Utama)*:** Memisahkan layanan API `/api/uam-uar/v1/*` tanpa menyentuh biner WSO2IS; melakukan orkestrasi SCIM 2.0 WSO2IS + HRIS + query langsung ke PostgreSQL (`shared_added_table.sql` + 11 tabel governance) secara *upgrade-safe*.
+2. **Opsi 2 — WSO2 Micro Integrator (MI) sebagai BFF & API Layer *(Rekomendasi Utama)*:** Memisahkan layanan API `/api/uam-uar/v1/*` tanpa menyentuh biner WSO2IS; melakukan orkestrasi SCIM 2.0 WSO2IS + HRIS + query langsung ke PostgreSQL (`shared_added_table.sql` + 12 tabel governance & master parameter) secara *upgrade-safe*.
 3. **Opsi 3 — Standalone Backend Service (Spring Boot / Node.js):** Layanan REST independen yang memvalidasi Console Bearer token melalui **WSO2IS OAuth2 Introspection (`/oauth2/introspect`)** atau **JWKS (`/oauth2/jwks`)** dan terhubung langsung ke PostgreSQL untuk state machine approval/return berjenjang yang kompleks.
 
 **Autentikasi & Otorisasi:** Seluruh panggilan ke **API Reuse** maupun **API Needed** menggunakan header `Authorization: Bearer <WSO2IS_ACCESS_TOKEN>` dari sesi `AsgardeoSPAClient` Console. Backend memvalidasi token dan mencocokkan `sub` (WSO2 User ID) terhadap tabel `application_pic_config` & `pic_approval_steps`.
@@ -30,7 +30,7 @@ flowchart LR
     FE["Frontend Console (apps/console: UAM, UAR, Dashboard, Tab UAM UAR)"]
     WSO2["WSO2IS v7.3.x Native APIs (SCIM2 Users/Roles/Groups/Me, Applications, Sessions)"]
     API["Custom UAM/UAR API / WSO2 MI (/api/uam-uar/v1/*)"]
-    DB[("PostgreSQL Governance DB (10 Tabel UAM/UAR/PIC/Audit)")]
+    DB[("PostgreSQL Governance DB (12 Tabel Governance & Master Parameter)")]
 
     FE -- "API Reuse: Search User, List App, Login Profile" --> WSO2
     FE -- "API Needed: PIC Config, UAM, UAR, Dashboard, Audit" --> API
@@ -70,13 +70,147 @@ Seluruh **12 endpoint** berikut sudah tersedia secara *native* di WSO2IS v7.3.x 
 ### 2.3. Catatan Keterbatasan API Reuse (Mengapa Bagian B Diperlukan)
 Meskipun WSO2IS memiliki *native workflow API* (`/api/server/v1/workflows`, `/api/server/v1/workflow-associations`, `/api/users/v2/me/approval-tasks`), API bawaan tersebut **tidak dapat memenuhi kebutuhan UAM & UAR IAM-Telin** karena:
 1. **Tidak mendukung aksi `RETURN` + remarks:** `updatePendingApprovalStatus` (`features/common.workflow-approvals.v1/api/approvals.ts`) hanya mengizinkan `CLAIM | RELEASE | APPROVE | REJECT` — penolakan langsung mematikan tiket tanpa bisa mengembalikan *draft* ke Drafter untuk revisi.
-2. **Tidak mengenal objek bisnis UAM/UAR:** Tidak ada penyimpanan konfigurasi PIC per aplikasi (`Drafter UAM/UAR`, urutan dinamis `AO 1..N` / `BPO 1..N`), tidak ada konsep `Draft` matriks `Position × Role`, tidak ada *campaign* UAR periodik (`review_year`, `review_period`, `nde_number`, 12 rekomendasi), tidak ada *partial item return*, dan tidak ada audit trail bisnis terstruktur.
+2. **Tidak mengenal objek bisnis UAM/UAR:** Tidak ada penyimpanan konfigurasi PIC per aplikasi (`Drafter UAM/UAR`, urutan dinamis `AO 1..N` / `BPO 1..N`), tidak ada konsep `Draft` matriks `Position × Role`, tidak ada *campaign* UAR periodik (`review_year`, `review_period`, `nde_number`, *List of Value* tindak lanjut UAR dinamis), tidak ada *partial item return*, dan tidak ada audit trail bisnis terstruktur.
 
 ---
 
 ## 3. Bagian B — API Needed (Perlu Penambahan / Custom Backend API)
 
-Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplementasikan pada Backend Service / WSO2 Micro Integrator) dan terbagi dalam **5 domain fungsional** dengan total **21 endpoint** yang ringkas dan bebas duplikasi.
+Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplementasikan pada Backend Service / WSO2 Micro Integrator) dan terbagi dalam **6 domain fungsional** yang ringkas dan bebas duplikasi.
+
+---
+
+### Domain 0: General Variables & Dynamic List of Value (LoV)
+
+#### Ringkasan Endpoint Domain 0
+
+| Method | Endpoint | Keperluan Utama | Halaman Konsumen |
+| :---: | :--- | :--- | :--- |
+| `GET` | `/api/uam-uar/v1/variables` | Mengambil daftar *List of Value* (LoV) atau parameter umum berdasarkan `entityGroup` (misal `?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true`). | `console/uar` (Tindak Lanjut UAR), `console/uam`, seluruh modul konfigurasi |
+| `POST` | `/api/uam-uar/v1/variables` | *(Opsional / Admin)* Menambahkan item parameter/LoV baru ke dalam grup `entityGroup` tertentu. | Admin Console / Konfigurasi Parameter |
+| `PUT` | `/api/uam-uar/v1/variables/{id}` | *(Opsional / Admin)* Memperbarui label, urutan (`sortOrder`), aturan `extraConfig`, atau mengaktifkan/menonaktifkan (`isActive`) item variabel. | Admin Console / Konfigurasi Parameter |
+
+#### Rincian Endpoint Domain 0
+
+##### 0.1. `GET /api/uam-uar/v1/variables`
+- **Keperluan API:** Menyediakan daftar *List of Value* (LoV) dinamis dari tabel serbaguna **`m_general_variable`** berdasarkan kolom pengelompokan **`entity_group`**. Pada halaman **UAR**, endpoint ini dipanggil dengan `?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true` agar dropdown **9 opsi Tindak Lanjut UAR** tidak di-*hardcode* di frontend. Endpoint yang sama dapat dipakai ulang untuk mengambil grup konfigurasi lain (misalnya `SYSTEM_SLA_CONFIG` atau `APP_PERIOD_TYPE`).
+- **Tabel Database Terkait:** `m_general_variable`.
+- **Query Params:** `entityGroup` *(wajib)*, `activeOnly` (`true|false`, default `true`).
+- **Contoh Response (`200 OK` untuk `?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true` — 9 Opsi Lengkap):**
+```json
+{
+  "entityGroup": "UAR_FOLLOW_UP_ACTION",
+  "total": 9,
+  "items": [
+    {
+      "id": "var-uar-01",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "OK_ACCORDING_TO_ASSIGNMENT",
+      "variableLabel": "Tetap Aktif Sesuai Penugasan",
+      "description": "User tetap aktif sesuai penugasan (wajib BA Penugasan maks. 1 tahun untuk User Review).",
+      "sortOrder": 1,
+      "isActive": true,
+      "extraConfig": { "requiresBaForUserReview": true, "maxBaOneYear": true }
+    },
+    {
+      "id": "var-uar-02",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "ROLE_MODIFICATION",
+      "variableLabel": "Perubahan Role",
+      "description": "Modifikasi role user sesuai jabatan terbaru (wajib role tujuan & BA Perubahan Role).",
+      "sortOrder": 2,
+      "isActive": true,
+      "extraConfig": { "requiresTargetRole": true, "requiresBa": true }
+    },
+    {
+      "id": "var-uar-03",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "REQUEST_EXCEPTION",
+      "variableLabel": "Pengecualian Khusus (Exception)",
+      "description": "Pengecualian khusus dengan NDE dan BA Exception (maks. 1 tahun).",
+      "sortOrder": 3,
+      "isActive": true,
+      "extraConfig": { "requiresBa": true, "maxBaOneYear": true, "requiresNde": true }
+    },
+    {
+      "id": "var-uar-04",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "DELETE_ROLE",
+      "variableLabel": "Hapus Role Spesifik",
+      "description": "Hapus role spesifik tertentu tanpa menghapus akun user pada aplikasi.",
+      "sortOrder": 4,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": false }
+    },
+    {
+      "id": "var-uar-05",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "DELETE_RETIREMENT",
+      "variableLabel": "Hapus karena Pensiun",
+      "description": "Hapus seluruh role/akses user karena pensiun.",
+      "sortOrder": 5,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": true }
+    },
+    {
+      "id": "var-uar-06",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "DELETE_INACTIVE_90_DAYS",
+      "variableLabel": "Hapus karena Tidak Login > 90 Hari",
+      "description": "Hapus seluruh role/akses user karena tidak pernah login lebih dari 90 hari.",
+      "sortOrder": 6,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": true }
+    },
+    {
+      "id": "var-uar-07",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "DELETE_MISMATCH_UAM",
+      "variableLabel": "Hapus karena Tidak Sesuai UAM",
+      "description": "Hapus seluruh role/akses user karena tidak sesuai dengan matriks UAM.",
+      "sortOrder": 7,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": true }
+    },
+    {
+      "id": "var-uar-08",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "DELETE_MUTATION_PROMOTION",
+      "variableLabel": "Hapus karena Mutasi / Promosi / Resign",
+      "description": "Hapus seluruh role/akses user karena mutasi, promosi, atau resign.",
+      "sortOrder": 8,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": true }
+    },
+    {
+      "id": "var-uar-09",
+      "entityGroup": "UAR_FOLLOW_UP_ACTION",
+      "variableCode": "REMOVE_USER_FROM_APP",
+      "variableLabel": "Hapus / Nonaktifkan User dari Aplikasi Langsung",
+      "description": "Nonaktifkan atau hapus akses user pada aplikasi secara langsung tanpa mengubah Position maupun Role.",
+      "sortOrder": 9,
+      "isActive": true,
+      "extraConfig": { "fullDeactivate": true, "directAppUserRemoval": true }
+    }
+  ]
+}
+```
+
+##### 0.2. `POST /api/uam-uar/v1/variables` & `PUT /api/uam-uar/v1/variables/{id}` *(Opsional — Administrasi Parameter)*
+- **Keperluan API:** Memungkinkan Admin IAM menambahkan atau memperbarui item variabel pada `m_general_variable` (termasuk menonaktifkan opsi lama via `isActive: false` tanpa merusak riwayat `uar_review_item` yang sudah pernah memakai `variableCode` tersebut).
+- **Tabel Database Terkait:** `m_general_variable`.
+- **Contoh Request (`POST /api/uam-uar/v1/variables`):**
+```json
+{
+  "entityGroup": "UAR_FOLLOW_UP_ACTION",
+  "variableCode": "REVOKE_TEMP",
+  "variableLabel": "Nonaktifkan Sementara — Cuti Panjang",
+  "description": "Penonaktifan akses sementara selama cuti di luar tanggungan.",
+  "sortOrder": 10,
+  "isActive": true,
+  "extraConfig": { "fullDeactivate": true }
+}
+```
 
 ---
 
@@ -104,8 +238,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "permissions": { "canView": true, "canUpdate": true },
   "drafterUAM": "u-uuid-3",
   "drafterUAR": "u-uuid-4",
-  "uamPeriodType": "MONTHLY",
-  "uarPeriodType": "QUARTERLY",
+  "uamPeriodType": "QUARTERLY",
+  "uarPeriodType": "MONTHLY",
   "aoSteps": [
     { "id": "step-ao-1", "stepOrder": 1, "userId": "u-uuid-1" },
     { "id": "step-ao-2", "stepOrder": 2, "userId": "u-uuid-5" }
@@ -134,8 +268,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "version": 3,
   "drafterUAM": "u-uuid-3",
   "drafterUAR": "u-uuid-4",
-  "uamPeriodType": "MONTHLY",
-  "uarPeriodType": "QUARTERLY",
+  "uamPeriodType": "QUARTERLY",
+  "uarPeriodType": "MONTHLY",
   "aoSteps": [
     { "stepOrder": 1, "userId": "u-uuid-1" },
     { "stepOrder": 2, "userId": "u-uuid-5" }
@@ -184,10 +318,9 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 | Method | Endpoint | Keperluan Utama | Halaman Konsumen |
 | :---: | :--- | :--- | :--- |
 | `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks boolean aktif `Position × Role` (`granted: true/false`) beserta metadata `userCount` per Position. | `console/uam` |
-| `GET` | `/api/uam-uar/v1/applications/{applicationId}/users` | Mengambil daftar user yang ter-mapping langsung pada aplikasi beserta status `ACTIVE`/`INACTIVE` (`iam_user_application_access`) dan posisi/role utuhnya. | `console/uam` |
-| `GET` | `/api/uam-uar/v1/uam/requests` | Mengambil daftar tiket/request UAM dengan filter aplikasi, status, tipe (`MATRIX_REVIEW`, `ACCESS_CHANGE`, `USER_APP_STATUS_CHANGE`), dan peran user login. | `console/uam` |
-| `POST` | `/api/uam-uar/v1/uam/requests` | Membuat tiket UAM baru (`Draft` atau langsung `Pending` ke AO Step 1), termasuk penonaktifan/pengaktifan user langsung di aplikasi (FR-06). | `console/uam` |
-| `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | Mengambil detail tiket UAM (snapshot matriks/item/status user, progres AO, dan riwayat approval). | `console/uam` |
+| `GET` | `/api/uam-uar/v1/uam/requests` | Mengambil daftar tiket/request UAM dengan filter aplikasi, status, tipe (`MATRIX_REVIEW`, `ACCESS_CHANGE`), dan peran user login. | `console/uam` |
+| `POST` | `/api/uam-uar/v1/uam/requests` | Membuat tiket UAM baru (`Draft` atau langsung `Pending` ke AO Step 1) untuk perubahan Matriks `Position × Role`. | `console/uam` |
+| `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | Mengambil detail tiket UAM (snapshot matriks/diff `GRANT`/`REVOKE`, progres AO, dan riwayat approval). | `console/uam` |
 | `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | Menjalankan aksi workflow UAM (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN` + remarks). | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}/export` | Mengunduh laporan matriks/request UAM Approved dalam format CSV untuk handover IT Telin. | `console/uam` |
 
@@ -213,38 +346,10 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 }
 ```
 
-##### 2.1B. `GET /api/uam-uar/v1/applications/{applicationId}/users`
-- **Keperluan API:** Menampilkan daftar seluruh user yang ter-mapping langsung ke suatu aplikasi beserta status aktif/nonaktif aplikasi (`ACTIVE`/`INACTIVE` dari `public.iam_user_application_access.is_enabled`), jabatan dari `public.hr_user`, serta daftar role WSO2IS yang tetap melekat pada user tersebut. Dipanggil pada tab/section **Daftar User Aplikasi** di detail aplikasi UAM untuk inisiasi *Direct User Deactivation/Activation* (FR-06).
-- **Tabel Database Terkait:** `public.iam_user_application_access`, `public.hr_user`, `user_application_status_logs` *(+ live read WSO2IS `/scim2/Users` & `/scim2/v2/Roles`)*.
-- **Query Params:** `status` (`ALL|ACTIVE|INACTIVE`), `search`, `page`, `limit`.
-- **Contoh Response (`200 OK`):**
-```json
-{
-  "applicationId": "a1b2c3d4-app-01",
-  "clientId": "client-juliet-prod",
-  "total": 2,
-  "items": [
-    {
-      "userId": "u-wso2-901567",
-      "nik": "901567",
-      "displayName": "Dina Putri",
-      "email": "dina.putri@telin.net",
-      "positionCode": "POS-205",
-      "positionName": "Operations Supervisor",
-      "roles": ["Viewer", "Editor"],
-      "appAccessStatus": "INACTIVE",
-      "isEnabled": false,
-      "remarks": "Dinonaktifkan sesuai UAM-2026-12-002 (Position & Role utuh)",
-      "updatedAt": "2026-12-05T07:00:00Z"
-    }
-  ]
-}
-```
-
 ##### 2.2. `GET /api/uam-uar/v1/uam/requests`
-- **Keperluan API:** Menampilkan daftar seluruh pengajuan UAM untuk suatu aplikasi atau seluruh tiket yang menjadi tugas user login (Drafter / AO aktif). Mendukung pencarian dan filter status maupun `requestType`. Menggantikan state lokal `requests` dan array statis `initialRequests` di `apps/console/src/pages/uam/index.tsx`.
+- **Keperluan API:** Menampilkan daftar seluruh pengajuan UAM (Matriks `Position × Role`) untuk suatu aplikasi atau seluruh tiket yang menjadi tugas user login (Drafter UAM / AO aktif).
 - **Tabel Database Terkait:** `uam_request`, `application_pic_config`, `pic_approval_steps`.
-- **Query Params:** `applicationId`, `requestType` (`MATRIX_REVIEW|ACCESS_CHANGE|USER_APP_STATUS_CHANGE`), `status` (`Draft|Pending|Returned|Approved`), `mineOnly` (`true|false`), `search`, `page`, `limit`.
+- **Query Params:** `applicationId`, `requestType` (`MATRIX_REVIEW|ACCESS_CHANGE`), `status` (`Draft|Pending|Returned|Approved`), `mineOnly` (`true|false`), `search`, `page`, `limit`.
 - **Contoh Response (`200 OK`):**
 ```json
 {
@@ -267,9 +372,9 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```
 
 ##### 2.3. `POST /api/uam-uar/v1/uam/requests`
-- **Keperluan API:** Memungkinkan **Drafter UAM** aplikasi membuat tiket UAM baru untuk: (a) review matriks (`MATRIX_REVIEW`), (b) perubahan akses role (`ACCESS_CHANGE`), atau (c) **penonaktifan/pengaktifan user langsung pada aplikasi (`USER_APP_STATUS_CHANGE`) tanpa menyentuh `Position` maupun `Role`** (`positionCode: null`, `wso2RoleId: null`), lalu menyimpannya sebagai `Draft` atau langsung mengajukannya (`Pending` ke AO Step 1). Backend memvalidasi pemanggil adalah `drafter_uam_user_id` dan menyalin `total_steps` dari `pic_approval_steps`. Menggantikan `saveDraft()` di `uam/index.tsx`.
+- **Keperluan API:** Memungkinkan **Drafter UAM** aplikasi membuat tiket UAM baru untuk review atau perubahan Matriks Boolean `Position × Role` (`MATRIX_REVIEW` / `ACCESS_CHANGE`), lalu menyimpannya sebagai `Draft` atau langsung mengajukannya (`Pending` ke AO Step 1). Backend memvalidasi pemanggil adalah `drafter_uam_user_id` dan menyalin `total_steps` dari `pic_approval_steps`. *(Aksi aktivasi/deaktivasi langsung `User ↔ Application` dipindahkan ke Domain 3: UAR).*
 - **Tabel Database Terkait:** `uam_request`, `uam_request_items`, `uam_approval_logs`, `application_pic_config`, `pic_approval_steps`.
-- **Contoh Request A (`MATRIX_REVIEW` — Perubahan Boolean `GRANT` / `REVOKE`):**
+- **Contoh Request (`MATRIX_REVIEW` — SLA Tgl 15 Bulan N+1):**
 ```json
 {
   "applicationId": "a1b2c3d4-app-01",
@@ -277,7 +382,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "requestType": "MATRIX_REVIEW",
   "reviewYear": "2026",
   "reviewPeriod": "Q4",
-  "dueDate": "2026-12-31",
+  "slaDueDate": "2027-01-15",
   "submitImmediately": true,
   "items": [
     {
@@ -289,29 +394,6 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "changeAction": "GRANT",
       "baselineGranted": false,
       "proposedGranted": true
-    }
-  ]
-}
-```
-- **Contoh Request B (`USER_APP_STATUS_CHANGE` — Direct User Deactivation, FR-06):**
-```json
-{
-  "applicationId": "a1b2c3d4-app-01",
-  "name": "Penonaktifan sementara user Dina di JULIET",
-  "requestType": "USER_APP_STATUS_CHANGE",
-  "reviewYear": "2026",
-  "reviewPeriod": "12",
-  "dueDate": "2026-12-10",
-  "submitImmediately": true,
-  "items": [
-    {
-      "itemType": "USER_APP_STATUS",
-      "targetUserId": "u-wso2-901567",
-      "positionCode": null,
-      "wso2RoleId": null,
-      "changeAction": "DEACTIVATE_APP_USER",
-      "effectiveDate": "2026-12-06",
-      "reason": "Cuti panjang 3 bulan; Position & Role user tetap utuh."
     }
   ]
 }
@@ -412,12 +494,41 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 | Method | Endpoint | Keperluan Utama | Halaman Konsumen |
 | :---: | :--- | :--- | :--- |
 | `GET` | `/api/uam-uar/v1/uar/campaigns` | Mengambil daftar campaign/batch UAR per aplikasi beserta ringkasan status. | `console/uar` |
+| `GET` | `/api/uam-uar/v1/applications/{applicationId}/users` | Mengambil daftar user yang ter-mapping langsung ke aplikasi beserta status `ACTIVE`/`INACTIVE` (`iam_user_application_access`) untuk review & Direct User Activation/Deactivation (`FRS-M4-04`). | `console/uar` |
 | `POST` | `/api/uam-uar/v1/uar/campaigns` | Menginisiasi campaign UAR baru sekaligus menarik snapshot akses aktif user dari WSO2IS (*Populate*). | `console/uar` |
-| `GET` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | Mengambil daftar item akses user dalam campaign UAR (pagination, filter, search, atau `?format=csv`). | `console/uar` |
-| `PATCH` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | Menyimpan rekomendasi (`12` opsi), justifikasi, komentar, dan nomor NDE secara single/batch. | `console/uar` |
-| `POST` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/actions` | Menjalankan aksi bulk/partial workflow UAR (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN`) atas `itemIds[]`. | `console/uar` |
+| `GET` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | Mengambil daftar item akses pada level **1 baris per `User × Role`** dalam campaign UAR (pagination, filter, search, atau `?format=csv`). | `console/uar` |
+| `PATCH` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | Menyimpan kode tindak lanjut UAR (9 opsi `followUpActionCode` dari `m_general_variable`), role tujuan, masa berlaku BA (maks. 1 tahun), justifikasi, dan nomor NDE secara single/batch. | `console/uar` |
+| `POST` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/actions` | Menjalankan aksi bulk/partial workflow UAR (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN`) atas `itemIds[]` hingga final `Approved`. | `console/uar` |
 
 #### Rincian Endpoint Domain 3
+
+##### 3.0. `GET /api/uam-uar/v1/applications/{applicationId}/users` *(Dipindahkan dari Domain UAM ke Domain UAR — FRS-M4-04)*
+- **Keperluan API:** Menampilkan daftar seluruh user yang ter-mapping langsung ke suatu aplikasi beserta status aktif/nonaktif aplikasi (`ACTIVE`/`INACTIVE` dari `public.iam_user_application_access.is_enabled`), jabatan dari `public.hr_user`, serta daftar role WSO2IS yang tetap melekat pada user tersebut. Dipanggil pada modul **UAR** untuk peninjauan dan inisiasi *Direct User Activation/Deactivation* tanpa mengubah `Position` maupun `Role`.
+- **Tabel Database Terkait:** `public.iam_user_application_access`, `public.hr_user`, `user_application_status_logs` *(+ live read WSO2IS `/scim2/Users` & `/scim2/v2|v3/Roles`)*.
+- **Query Params:** `status` (`ALL|ACTIVE|INACTIVE`), `search`, `page`, `limit`.
+- **Contoh Response (`200 OK`):**
+```json
+{
+  "applicationId": "a1b2c3d4-app-01",
+  "clientId": "client-juliet-prod",
+  "total": 2,
+  "items": [
+    {
+      "userId": "u-wso2-901567",
+      "nik": "901567",
+      "displayName": "Dina Putri",
+      "email": "dina.putri@telin.net",
+      "positionCode": "POS-205",
+      "positionName": "Operations Supervisor",
+      "roles": ["Viewer", "Editor"],
+      "appAccessStatus": "INACTIVE",
+      "isEnabled": false,
+      "remarks": "Dinonaktifkan sesuai UAR-2026-Q4-001 (Position & Role utuh)",
+      "updatedAt": "2026-12-05T07:00:00Z"
+    }
+  ]
+}
+```
 
 ##### 3.1. `GET /api/uam-uar/v1/uar/campaigns`
 - **Keperluan API:** Menampilkan daftar campaign review akses periodik untuk aplikasi terpilih (beserta jumlah item dan status agregat `Draft`/`Pending`/`Returned`/`Approved`/`Closed`) untuk halaman daftar request UAR. Menggantikan array mock `initialRequests` dan fungsi `requestStatus()` di `apps/console/src/pages/uar/model.ts`.
@@ -513,18 +624,26 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```
 
 ##### 3.4. `PATCH /api/uam-uar/v1/uar/campaigns/{campaignId}/items`
-- **Keperluan API:** Menyimpan perubahan evaluasi oleh **Drafter UAR** untuk satu atau beberapa item sekaligus (`recommendation` sesuai 12 nilai valid, `justification`, `reviewerComment`, `exceptionName`) serta pembaruan `ndeNumber` campaign selama item berstatus `Draft` atau `Returned`. Menggantikan `patchItem()` dan `updateRequest()` in-memory di `uar/index.tsx`.
-- **Tabel Database Terkait:** `uar_review_item`, `uar_campaign`.
-- **Contoh Request:**
+- **Keperluan API:** Menyimpan perubahan evaluasi oleh **Drafter UAR** untuk satu atau beberapa baris `User × Role` sekaligus (`followUpActionCode` yang valid di 9 opsi `m_general_variable` dengan `entity_group = 'UAR_FOLLOW_UP_ACTION'`, `actionType`: `CERTIFY | DEACTIVATE_APP_USER | ACTIVATE_APP_USER`, `targetRoleName`, `supportingDocRef`, `supportingDocValidUntil`, `justification`, `reviewerComment`) serta pembaruan `ndeNumber` campaign selama item berstatus `Draft` atau `Returned`. Untuk `REMOVE_USER_FROM_APP` (`DEACTIVATE_APP_USER`), `Position` dan `Role` user tidak diubah.
+- **Tabel Database Terkait:** `uar_review_item`, `uar_campaign`, `m_general_variable`, `user_application_status_logs`.
+- **Contoh Request (`PATCH .../items` — 9 Opsi Dynamic LoV `followUpActionCode` & Validasi BA Maks. 1 Tahun):**
 ```json
 {
   "ndeNumber": "NDE-042/IAM/2026",
   "updates": [
     {
       "itemId": "item-uar-2",
-      "recommendation": "Delete for not logging in > 90 days",
-      "justification": "User tidak aktif login sejak Juni 2026 dan tidak membutuhkan akses lagi.",
-      "reviewerComment": "Siap dicabut oleh sistem setelah approval BPO."
+      "userCategory": "USER_REVIEW",
+      "followUpActionCode": "DELETE_MUTATION_PROMOTION",
+      "justification": "User mutasi ke unit lain; hapus akses melalui handover IT Telin."
+    },
+    {
+      "itemId": "item-uar-3",
+      "userCategory": "USER_REVIEW",
+      "followUpActionCode": "OK_ACCORDING_TO_ASSIGNMENT",
+      "supportingDocRef": "BA-PENUGASAN-019/2026",
+      "supportingDocValidUntil": "2027-11-30",
+      "justification": "Aktif sesuai BA Penugasan (masa berlaku <= 1 tahun)."
     }
   ]
 }
@@ -532,7 +651,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 - **Contoh Response (`200 OK`):**
 ```json
 {
-  "updatedCount": 1,
+  "updatedCount": 2,
   "updatedAt": "2026-12-02T09:10:00Z"
 }
 ```
@@ -620,6 +739,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "applications": [
     {
       "applicationId": "a1b2c3d4-app-01",
+      "uamPeriodType": "QUARTERLY",
+      "uarPeriodType": "MONTHLY",
       "uamTotal": 3,
       "uarTotal": 2,
       "pendingApprovals": 1,
@@ -731,6 +852,7 @@ Tabel berikut memetakan secara langsung seluruh sumber `localStorage` dan data *
 | `apps/console/src/pages/uam/model.ts` & `uam/index.tsx` | `applications` mock, `buildMatrix()` client-side, dan role hardcode pada `realApplications` | `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix` *(+ Reuse `/scim2/v2/Roles`)* | Hapus `applications` dummy; gunakan daftar aplikasi murni dari `useApplicationList`. |
 | `apps/console/src/pages/uam/model.ts` & `uam/index.tsx` | `initialRequests`, state `requests`, dropdown simulasi `actor` | `GET /api/uam-uar/v1/uam/requests` & `GET /api/uam-uar/v1/uam/requests/{requestId}` *(+ Reuse `/scim2/Me`)* | Hapus simulasi peran; otorisasi Drafter/AO mengikuti `allowedActions` dari server. |
 | `apps/console/src/pages/uam/index.tsx` | `saveDraft()`, `updateStatus()`, `recordApprovalEvent()`, `download()` (`matrixCsv`) | `POST /api/uam-uar/v1/uam/requests`, `POST .../actions`, `GET .../export` | Eksekusi provisioning otomatis setelah AO terakhir menekan `APPROVE`. |
+| `apps/console/src/pages/uar/model.ts` & `uar/index.tsx` | `getUarFollowUpActionLoV()` (seed lokal Fase 1) | `GET /api/uam-uar/v1/variables?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true` | Mengisi dropdown Tindak Lanjut UAR secara dinamis dari `m_general_variable` tanpa hardcode di frontend. |
 | `apps/console/src/pages/uar/model.ts` & `uar/index.tsx` | `applications` mock, `initialRequests`, `requestStatus()`, simulasi `role` | `GET /api/uam-uar/v1/uar/campaigns` *(+ Reuse `useApplicationList` & `/scim2/Me`)* | Status agregat campaign dihitung di backend dari tabel `uar_review_item`. |
 | `apps/console/src/pages/uar/index.tsx` & `uar/model.ts` | `startCreate()`, `populateItems()` dummy | `POST /api/uam-uar/v1/uar/campaigns` | Snapshot user + role + `lastLogin` ditarik server-side dari WSO2IS & HRIS. |
 | `apps/console/src/pages/uar/index.tsx` | `filteredItems`, `visibleItems`, `exportCSV()`, `patchItem()`, `updateRequest()` (NDE), `confirmAction()` | `GET .../items`, `PATCH .../items`, `POST .../actions` | Mendukung pagination server-side, bulk edit rekomendasi/justifikasi, dan *partial return* per item. |

@@ -27,10 +27,10 @@ export interface MatrixRow {
 }
 
 export type Status = "Draft" | "Pending" | "Approved" | "Returned";
-export type UAMRequestType = "MATRIX_REVIEW" | "ACCESS_CHANGE" | "USER_APP_STATUS_CHANGE";
+export type UAMRequestType = "MATRIX_REVIEW" | "ACCESS_CHANGE";
 export type AppUserAccessStatus = "ACTIVE" | "INACTIVE";
-export type DirectUserActionType = "DEACTIVATE_APP_USER" | "ACTIVATE_APP_USER";
 
+/** Retained in UAMAppBaselineInterface so UAR populateItemsFromUAM can derive initial user review items. */
 export interface AppUserMappingInterface {
     userId: string;
     nik: string;
@@ -46,15 +46,6 @@ export interface AppUserMappingInterface {
     lastLogin: string;
     remarks: string;
     updatedAt: string;
-}
-
-export interface UserStatusChangeDetailInterface {
-    targetUserId: string;
-    displayName: string;
-    action: DirectUserActionType;
-    effectiveDate: string;
-    reason: string;
-    handoverApplied?: boolean;
 }
 
 export interface ApprovalEvent {
@@ -78,13 +69,13 @@ export interface UAMRequest {
     requestType: UAMRequestType;
     reviewYear: string;
     reviewPeriod: string;
+    slaDueDate: string;
     dueDate?: string;
     roles: Role[];
     positions: Position[];
     baselineMatrix: MatrixMapping;
     matrix: MatrixMapping;
     changeItems?: MatrixChangeItemInterface[];
-    userStatusChange?: UserStatusChangeDetailInterface;
     status: Status;
     currentStepOrder: number;
     totalSteps: number;
@@ -124,6 +115,29 @@ const sanitizeCsvCell = (value: string): string => {
     const safe: string = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(value) ? `'${value}` : value;
 
     return `"${safe.replace(/"/g, "\"\"")}"`;
+};
+
+/**
+ * Computes official SLA reporting deadline per Guidelines v2.1 (Bagian E.2):
+ * 15th day of month N+1 after the reporting quarter/month ends.
+ */
+export const computeSlaDueDate = (year: string, period: string): string => {
+    const yearNum: number = Number(year) || new Date().getFullYear();
+    const norm: string = period.trim().toUpperCase();
+    let endMonth: number = 12;
+
+    if (/^Q[1-4]$/.test(norm)) {
+        endMonth = Number(norm.slice(1)) * 3;
+    } else if (/^\d{4}-\d{2}$/.test(norm)) {
+        endMonth = Number(norm.slice(5, 7));
+    } else if (/^\d{1,2}$/.test(norm)) {
+        endMonth = Math.max(1, Math.min(12, Number(norm)));
+    }
+
+    const nextMonth: number = endMonth === 12 ? 1 : endMonth + 1;
+    const targetYear: number = endMonth === 12 ? yearNum + 1 : yearNum;
+
+    return `${targetYear}-${String(nextMonth).padStart(2, "0")}-15`;
 };
 
 export const matrixToRows = (positions: Position[], matrix: MatrixMapping): MatrixRow[] =>
@@ -292,7 +306,7 @@ export const defaultBaselineForApp = (applicationId: string, liveRoles: Role[] =
     };
 };
 
-/** Backward-compatible converter: normalizes boolean matrix or legacy numeric matrixCounts (> 0 -> true). */
+/** Backward-compatible converter: normalizes boolean matrix or legacy numeric matrixCounts. */
 const normalizeMatrix = (raw: unknown): MatrixMapping => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         return {};
@@ -354,18 +368,35 @@ export const readUAMStore = (): UAMStoreInterface => {
 
         const rawRequests: unknown[] = Array.isArray(parsed.requests) ? parsed.requests : [];
         const requests: UAMRequest[] = rawRequests
-            .filter((item: unknown): boolean => Boolean(item) && typeof item === "object")
+            .filter((item: unknown): boolean => {
+                if (!item || typeof item !== "object") {
+                    return false;
+                }
+
+                // Exclude legacy USER_APP_STATUS_CHANGE tickets (now strictly owned by UAR)
+                return (item as Record<string, unknown>).requestType !== "USER_APP_STATUS_CHANGE";
+            })
             .map((item: unknown): UAMRequest => {
                 const obj: Record<string, unknown> = item as Record<string, unknown>;
                 const matrix: MatrixMapping = normalizeMatrix(obj.matrix ?? obj.matrixCounts);
                 const baselineMatrix: MatrixMapping = obj.baselineMatrix
                     ? normalizeMatrix(obj.baselineMatrix)
                     : matrix;
+                const reviewYear: string = typeof obj.reviewYear === "string"
+                    ? obj.reviewYear
+                    : String(new Date().getFullYear());
+                const reviewPeriod: string = typeof obj.reviewPeriod === "string" ? obj.reviewPeriod : "Q1";
+                const slaDueDate: string = typeof obj.slaDueDate === "string" && obj.slaDueDate
+                    ? obj.slaDueDate
+                    : computeSlaDueDate(reviewYear, reviewPeriod);
 
                 return {
                     ...(obj as unknown as UAMRequest),
                     baselineMatrix,
-                    matrix
+                    dueDate: slaDueDate,
+                    matrix,
+                    requestType: obj.requestType === "ACCESS_CHANGE" ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
+                    slaDueDate
                 };
             });
 
@@ -580,60 +611,31 @@ export const applyUAMAction = (request: UAMRequest, params: UAMActionParamsInter
 };
 
 export const uamRequestCsv = (request: UAMRequest): string => {
-    const rows: string[][] = request.requestType === "USER_APP_STATUS_CHANGE" && request.userStatusChange
-        ? [
-            [
-                "Request ID",
-                "Aplikasi",
-                "Tipe Request",
-                "Periode",
-                "Status",
-                "Target User ID",
-                "Nama User",
-                "Aksi",
-                "Effective Date",
-                "Alasan",
-                "Position & Role"
-            ],
-            [
-                request.id,
-                request.applicationName,
-                request.requestType,
-                `${request.reviewPeriod} ${request.reviewYear}`,
-                request.status,
-                request.userStatusChange.targetUserId,
-                request.userStatusChange.displayName,
-                request.userStatusChange.action,
-                request.userStatusChange.effectiveDate,
-                request.userStatusChange.reason,
-                "Tidak diubah (Direct User-App Switch)"
-            ]
-        ]
-        : [
-            [ "Position ID", "Position", ...request.roles.map((role: Role): string => role.name) ],
-            ...request.positions.map((position: Position): string[] => [
-                position.id,
-                position.name,
-                ...request.roles.map((role: Role): string => {
-                    const granted: boolean = Boolean(request.matrix[position.id]?.[role.id]);
-                    const diff: MatrixDiffStatus = getCellDiff(
-                        request.baselineMatrix,
-                        request.matrix,
-                        position.id,
-                        role.id
-                    );
+    const rows: string[][] = [
+        [ "Position ID", "Position", ...request.roles.map((role: Role): string => role.name) ],
+        ...request.positions.map((position: Position): string[] => [
+            position.id,
+            position.name,
+            ...request.roles.map((role: Role): string => {
+                const granted: boolean = Boolean(request.matrix[position.id]?.[role.id]);
+                const diff: MatrixDiffStatus = getCellDiff(
+                    request.baselineMatrix,
+                    request.matrix,
+                    position.id,
+                    role.id
+                );
 
-                    if (diff === "GRANTED") {
-                        return "Granted (Ditambahkan)";
-                    }
-                    if (diff === "REVOKED") {
-                        return "Not Granted (Dicabut)";
-                    }
+                if (diff === "GRANTED") {
+                    return "Granted (Ditambahkan)";
+                }
+                if (diff === "REVOKED") {
+                    return "Not Granted (Dicabut)";
+                }
 
-                    return granted ? "Granted" : "Not Granted";
-                })
-            ])
-        ];
+                return granted ? "Granted" : "Not Granted";
+            })
+        ])
+    ];
 
     return `\uFEFF${rows.map((row: string[]): string => row.map(sanitizeCsvCell).join(",")).join("\r\n")}`;
 };

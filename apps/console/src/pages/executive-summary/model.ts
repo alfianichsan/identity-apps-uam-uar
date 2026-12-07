@@ -1,6 +1,7 @@
 import {
     ActivePeriodInfoInterface,
     PICAssignment,
+    PeriodType,
     getActivePeriodInfo,
     isUAMConfigured,
     isUARConfigured,
@@ -35,6 +36,8 @@ export interface AppComplianceSummaryInterface {
     applicationName: string;
     uamConfigured: boolean;
     uarConfigured: boolean;
+    uamPeriodType?: PeriodType;
+    uarPeriodType?: PeriodType;
     uamActivePeriodMissing: boolean;
     uarActivePeriodMissing: boolean;
     uamActiveLabel?: string;
@@ -90,7 +93,7 @@ export const loadLiveGovernanceSummaries = (
                 drafter: pic ? picUserLabel(pic.drafterUAM, pic.users) : "Drafter UAM",
                 due: req.dueDate || "",
                 id: req.id,
-                items: req.requestType === "USER_APP_STATUS_CHANGE" ? 1 : req.positions.length,
+                items: req.positions.length,
                 name: req.name,
                 period: req.reviewPeriod,
                 process: "UAM",
@@ -144,12 +147,14 @@ export const loadLiveGovernanceSummaries = (
                     !appUam.some((r: UAMRequest) => matchesActivePeriod(r.reviewYear, r.reviewPeriod, uamPeriod))
                 ),
                 uamConfigured: uamOk,
+                uamPeriodType: uamOk ? app.pic.uamPeriodType : undefined,
                 uarActiveLabel: uarPeriod?.label,
                 uarActivePeriodMissing: Boolean(
                     uarPeriod &&
                     !appUar.some((c: ReviewRequestInterface) => matchesActivePeriod(c.year, c.period, uarPeriod))
                 ),
-                uarConfigured: uarOk
+                uarConfigured: uarOk,
+                uarPeriodType: uarOk ? app.pic.uarPeriodType : undefined
             };
         }
     );

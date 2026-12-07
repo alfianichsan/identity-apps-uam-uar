@@ -19,24 +19,65 @@
 --   3. Workflow Scope: UAM and UAR run up to final 'Approved' status as the handover
 --      authorization basis for manual execution by IT Telin (no auto-provisioning).
 --
--- Execution Order (Topological — Parent to Child, 11 New Governance Tables):
---   1.  application_pic_config (includes uam_period_type & uar_period_type)
---   2.  position_role_matrix
---   3.  pic_approval_steps              -> application_pic_config
---   4.  pic_config_audit_logs           -> application_pic_config
---   5.  uam_request                     -> application_pic_config
---   6.  uam_request_items               -> uam_request
---   7.  uam_approval_logs               -> uam_request
---   8.  user_application_status_logs    -> uam_request
+-- Execution Order (Topological — Parent to Child, 12 New Tables):
+--   1.  m_general_variable              (multi-purpose dynamic LoV & app parameters)
+--   2.  application_pic_config          (includes uam_period_type & uar_period_type)
+--   3.  position_role_matrix
+--   4.  pic_approval_steps              -> application_pic_config
+--   5.  pic_config_audit_logs           -> application_pic_config
+--   6.  uam_request                     -> application_pic_config
+--   7.  uam_request_items               -> uam_request
+--   8.  uam_approval_logs               -> uam_request
 --   9.  uar_campaign                    -> application_pic_config, uam_request
---   10. uar_review_item                 -> uar_campaign
+--   10. uar_review_item                 -> uar_campaign (ref m_general_variable)
 --   11. uar_approval_logs               -> uar_campaign, uar_review_item
+--   12. user_application_status_logs    -> uar_campaign
 -- =============================================================================
 
 BEGIN;
 
 -- -----------------------------------------------------------------------------
--- 1. APPLICATION_PIC_CONFIG
+-- 1. M_GENERAL_VARIABLE
+--    Multi-purpose master parameter & dynamic List of Value (LoV) table.
+--    Stores various application configurations in one table grouped by
+--    entity_group (e.g., 'UAR_FOLLOW_UP_ACTION', 'APP_PERIOD_TYPE', 'SYSTEM_SLA_CONFIG').
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS m_general_variable (
+    id             UUID         NOT NULL DEFAULT gen_random_uuid(),
+    entity_group   VARCHAR(100) NOT NULL,
+    variable_code  VARCHAR(100) NOT NULL,
+    variable_label VARCHAR(255) NOT NULL,
+    description    TEXT         NULL,
+    sort_order     INTEGER      NOT NULL DEFAULT 0,
+    extra_config   JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    is_active      BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_by     VARCHAR(64)  NOT NULL,
+    updated_by     VARCHAR(64)  NOT NULL,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT pk_m_general_variable
+        PRIMARY KEY (id),
+    CONSTRAINT uq_m_general_variable_group_code
+        UNIQUE (entity_group, variable_code),
+    CONSTRAINT chk_m_general_variable_group_non_empty
+        CHECK (LENGTH(TRIM(entity_group)) > 0),
+    CONSTRAINT chk_m_general_variable_code_non_empty
+        CHECK (LENGTH(TRIM(variable_code)) > 0),
+    CONSTRAINT chk_m_general_variable_extra_is_object
+        CHECK (jsonb_typeof(extra_config) = 'object')
+);
+
+COMMENT ON TABLE m_general_variable IS
+    'Tabel master general variable serbaguna untuk menyimpan berbagai parameter & List of Value (LoV) aplikasi dalam satu tabel berdasarkan kolom entity_group.';
+COMMENT ON COLUMN m_general_variable.entity_group IS
+    'Nama kelompok parameter/LoV (misal UAR_FOLLOW_UP_ACTION, SYSTEM_SLA_CONFIG, APP_PERIOD_TYPE).';
+COMMENT ON COLUMN m_general_variable.extra_config IS
+    'Metadata JSONB untuk aturan validasi dinamis tiap opsi (misal requiresBa, maxBaOneYear, requiresTargetRole, directAppUserRemoval).';
+
+
+-- -----------------------------------------------------------------------------
+-- 2. APPLICATION_PIC_CONFIG
 --    Application-scoped governance PIC configuration (Tab "UAM UAR" / #tab=application-pic)
 --    Drafter UAM & Drafter UAR are independently configurable (FR-03 filter).
 -- -----------------------------------------------------------------------------
@@ -47,7 +88,7 @@ CREATE TABLE IF NOT EXISTS application_pic_config (
     drafter_uam_user_id VARCHAR(64)  NULL,
     drafter_uar_user_id VARCHAR(64)  NULL,
     uam_period_type     VARCHAR(20)  NOT NULL DEFAULT 'QUARTERLY',
-    uar_period_type     VARCHAR(20)  NOT NULL DEFAULT 'QUARTERLY',
+    uar_period_type     VARCHAR(20)  NOT NULL DEFAULT 'MONTHLY',
     version             INTEGER      NOT NULL DEFAULT 1,
     created_by          VARCHAR(64)  NOT NULL,
     updated_by          VARCHAR(64)  NOT NULL,
@@ -196,29 +237,30 @@ COMMENT ON TABLE pic_config_audit_logs IS
 --    Ends at final 'Approved' status for manual handover to IT Telin.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uam_request (
-    id                 UUID         NOT NULL DEFAULT gen_random_uuid(),
-    request_code       VARCHAR(50)  NOT NULL,
-    tenant_domain      VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id        VARCHAR(64)  NOT NULL,
-    pic_config_id      UUID         NOT NULL,
-    name               VARCHAR(255) NOT NULL,
-    request_type       VARCHAR(30)  NOT NULL,
-    review_year        VARCHAR(4)   NOT NULL,
-    review_period      VARCHAR(32)  NOT NULL,
-    status             VARCHAR(25)  NOT NULL DEFAULT 'Draft',
-    current_step_order INTEGER      NOT NULL DEFAULT 0,
-    total_steps        INTEGER      NOT NULL,
-    returned_from_step INTEGER      NULL,
-    returned_to_step   INTEGER      NULL,
-    drafter_user_id    VARCHAR(64)  NOT NULL,
-    due_date           DATE         NULL,
-    return_count       INTEGER      NOT NULL DEFAULT 0,
-    submitted_at       TIMESTAMPTZ  NULL,
-    approved_at        TIMESTAMPTZ  NULL,
-    created_by         VARCHAR(64)  NOT NULL,
-    updated_by         VARCHAR(64)  NOT NULL,
-    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id                  UUID         NOT NULL DEFAULT gen_random_uuid(),
+    request_code        VARCHAR(50)  NOT NULL,
+    tenant_domain       VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
+    wso2_app_id         VARCHAR(64)  NOT NULL,
+    pic_config_id       UUID         NOT NULL,
+    name                VARCHAR(255) NOT NULL,
+    request_type        VARCHAR(30)  NOT NULL,
+    review_year         VARCHAR(4)   NOT NULL,
+    review_period       VARCHAR(32)  NOT NULL,
+    sla_due_date        DATE         NULL,
+    status              VARCHAR(25)  NOT NULL DEFAULT 'Draft',
+    current_step_order  INTEGER      NOT NULL DEFAULT 0,
+    total_steps         INTEGER      NOT NULL,
+    returned_from_step  INTEGER      NULL,
+    returned_to_step    INTEGER      NULL,
+    drafter_user_id     VARCHAR(64)  NOT NULL,
+    due_date            DATE         NULL,
+    return_count        INTEGER      NOT NULL DEFAULT 0,
+    submitted_at        TIMESTAMPTZ  NULL,
+    approved_at         TIMESTAMPTZ  NULL,
+    created_by          VARCHAR(64)  NOT NULL,
+    updated_by          VARCHAR(64)  NOT NULL,
+    created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
 
     CONSTRAINT pk_uam_request
         PRIMARY KEY (id),
@@ -229,7 +271,7 @@ CREATE TABLE IF NOT EXISTS uam_request (
         REFERENCES application_pic_config (id)
         ON DELETE RESTRICT,
     CONSTRAINT chk_uam_request_type
-        CHECK (request_type IN ('MATRIX_REVIEW', 'ACCESS_CHANGE', 'USER_APP_STATUS_CHANGE')),
+        CHECK (request_type IN ('MATRIX_REVIEW', 'ACCESS_CHANGE')),
     CONSTRAINT chk_uam_request_review_year
         CHECK (review_year ~ '^[0-9]{4}$'),
     CONSTRAINT chk_uam_request_status
@@ -250,16 +292,14 @@ CREATE TABLE IF NOT EXISTS uam_request (
 );
 
 COMMENT ON TABLE uam_request IS
-    'Header tiket pengajuan UAM (matriks Position x Role, perubahan role, atau penonaktifan/pengaktifan user langsung pada aplikasi — FR-06). Berakhir di status Approved untuk handover manual IT Telin.';
+    'Header tiket pengajuan UAM (Matriks Boolean Position x Role dengan SLA tgl 15 bulan N+1; berakhir di Approved untuk handover manual IT Telin).';
 COMMENT ON COLUMN uam_request.review_period IS
-    'Periode jadwal aktif terkait pengajuan (Q1..Q4 atau 01..12) untuk evaluasi Alert FR-05.';
+    'Periode kalender terkait pengajuan (Q1..Q4 atau 01..12).';
 
 
 -- -----------------------------------------------------------------------------
--- 7. UAM_REQUEST_ITEMS
---    Line items of a UAM request.
---    For item_type = 'USER_APP_STATUS' (FR-06), position_code & wso2_role_id
---    MUST be NULL so user Position and Role are never interrupted.
+-- 6. UAM_REQUEST_ITEMS
+--    Line items of a UAM request (Boolean GRANT / REVOKE on Position x Role).
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uam_request_items (
     id                  UUID         NOT NULL DEFAULT gen_random_uuid(),
@@ -268,11 +308,9 @@ CREATE TABLE IF NOT EXISTS uam_request_items (
     position_code       VARCHAR(64)  NULL,
     position_name       VARCHAR(255) NULL,
     target_user_id      VARCHAR(64)  NULL,
-    wso2_role_id        VARCHAR(64)  NULL,
+    wso2_role_id        VARCHAR(64)  NOT NULL,
     role_name_snapshot  VARCHAR(255) NULL,
     change_action       VARCHAR(25)  NOT NULL,
-    user_count_snapshot INTEGER      NULL,
-    effective_date      DATE         NULL,
     reason              TEXT         NULL,
     created_by          VARCHAR(64)  NOT NULL,
     updated_by          VARCHAR(64)  NOT NULL,
@@ -286,48 +324,26 @@ CREATE TABLE IF NOT EXISTS uam_request_items (
         REFERENCES uam_request (id)
         ON DELETE CASCADE,
     CONSTRAINT chk_uam_request_items_type
-        CHECK (item_type IN ('MATRIX_CELL', 'USER_ROLE_CHANGE', 'USER_APP_STATUS')),
+        CHECK (item_type IN ('MATRIX_CELL', 'USER_ROLE_CHANGE')),
     CONSTRAINT chk_uam_request_items_change_action
-        CHECK (change_action IN (
-            'GRANT',
-            'REVOKE',
-            'MODIFY',
-            'SNAPSHOT',
-            'DEACTIVATE_APP_USER',
-            'ACTIVATE_APP_USER'
-        )),
-    CONSTRAINT chk_uam_request_items_user_count
-        CHECK (user_count_snapshot IS NULL OR user_count_snapshot >= 0),
+        CHECK (change_action IN ('GRANT', 'REVOKE', 'MODIFY', 'SNAPSHOT')),
     CONSTRAINT chk_uam_request_items_target_integrity
         CHECK (
             (
                 item_type = 'MATRIX_CELL'
                 AND position_code IS NOT NULL
-                AND wso2_role_id IS NOT NULL
-                AND change_action = 'SNAPSHOT'
+                AND change_action IN ('GRANT', 'REVOKE', 'SNAPSHOT')
             )
             OR (
                 item_type = 'USER_ROLE_CHANGE'
                 AND target_user_id IS NOT NULL
-                AND wso2_role_id IS NOT NULL
                 AND change_action IN ('GRANT', 'REVOKE', 'MODIFY')
-            )
-            OR (
-                item_type = 'USER_APP_STATUS'
-                AND target_user_id IS NOT NULL
-                AND position_code IS NULL
-                AND wso2_role_id IS NULL
-                AND change_action IN ('DEACTIVATE_APP_USER', 'ACTIVATE_APP_USER')
             )
         )
 );
 
 COMMENT ON TABLE uam_request_items IS
-    'Detail item tiket UAM: sel matriks Position x Role, perubahan user-role, atau penonaktifan/pengaktifan user langsung pada aplikasi (position_code & wso2_role_id NULL).';
-COMMENT ON COLUMN uam_request_items.wso2_role_id IS
-    'Referensi logis ke WSO2IS Role ID; NULL wajib untuk item_type = USER_APP_STATUS agar Role user tidak terganggu.';
-COMMENT ON COLUMN uam_request_items.effective_date IS
-    'Tanggal efektif penonaktifan/pengaktifan user langsung pada aplikasi (FR-06).';
+    'Detail item tiket UAM untuk perubahan sel matriks boolean Position x Role (GRANT / REVOKE / SNAPSHOT).';
 
 
 -- -----------------------------------------------------------------------------
@@ -387,56 +403,9 @@ COMMENT ON TABLE uam_approval_logs IS
 
 
 -- -----------------------------------------------------------------------------
--- 9. USER_APPLICATION_STATUS_LOGS
---    Immutable governance history companion for existing
---    public.iam_user_application_access (FR-06 Direct User <-> Application)
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS user_application_status_logs (
-    id                 UUID         NOT NULL DEFAULT gen_random_uuid(),
-    tenant_domain      VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id        VARCHAR(64)  NOT NULL,
-    client_id          VARCHAR(128) NOT NULL,
-    target_user_id     VARCHAR(64)  NOT NULL,
-    uam_request_id     UUID         NULL,
-    previous_status    VARCHAR(20)  NOT NULL,
-    new_status         VARCHAR(20)  NOT NULL,
-    effective_date     DATE         NOT NULL,
-    reason             TEXT         NOT NULL,
-    changed_by_user_id VARCHAR(64)  NOT NULL,
-    changed_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    created_by         VARCHAR(64)  NOT NULL,
-    updated_by         VARCHAR(64)  NOT NULL,
-    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT pk_user_application_status_logs
-        PRIMARY KEY (id),
-    CONSTRAINT fk_user_app_status_logs_uam_request
-        FOREIGN KEY (uam_request_id)
-        REFERENCES uam_request (id)
-        ON DELETE RESTRICT,
-    CONSTRAINT chk_user_app_status_logs_previous
-        CHECK (previous_status IN ('ACTIVE', 'INACTIVE')),
-    CONSTRAINT chk_user_app_status_logs_new
-        CHECK (new_status IN ('ACTIVE', 'INACTIVE')),
-    CONSTRAINT chk_user_app_status_logs_changed
-        CHECK (previous_status <> new_status),
-    CONSTRAINT chk_user_app_status_logs_reason_non_empty
-        CHECK (LENGTH(TRIM(reason)) > 0)
-);
-
-COMMENT ON TABLE user_application_status_logs IS
-    'Riwayat audit permanen perubahan status langsung User <-> Application (ACTIVE/INACTIVE) sebagai pendamping public.iam_user_application_access (FR-06).';
-COMMENT ON COLUMN user_application_status_logs.client_id IS
-    'Referensi logis ke public.iam_user_application_access.client_id.';
-COMMENT ON COLUMN user_application_status_logs.target_user_id IS
-    'Referensi logis ke public.iam_user_application_access.user_id dan WSO2IS User ID.';
-
-
--- -----------------------------------------------------------------------------
--- 10. UAR_CAMPAIGN
---     Periodic access certification campaign header (downstream of UAM).
---     Ends at final 'Approved' status for manual handover to IT Telin.
+-- 9. UAR_CAMPAIGN
+--    Monthly access review campaign header (Referensi Bagian F, SLA tgl 15 N+1).
+--    Workflow ends at final 'Approved' status for manual handover to IT Telin.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uar_campaign (
     id                      UUID         NOT NULL DEFAULT gen_random_uuid(),
@@ -449,6 +418,7 @@ CREATE TABLE IF NOT EXISTS uar_campaign (
     review_year             VARCHAR(4)   NOT NULL,
     review_period           VARCHAR(32)  NOT NULL,
     due_date                DATE         NULL,
+    sla_due_date            DATE         NULL,
     nde_number              VARCHAR(120) NULL,
     status                  VARCHAR(25)  NOT NULL DEFAULT 'Draft',
     total_bpo_steps         INTEGER      NOT NULL,
@@ -482,43 +452,49 @@ CREATE TABLE IF NOT EXISTS uar_campaign (
 );
 
 COMMENT ON TABLE uar_campaign IS
-    'Header campaign User Access Review (UAR) periodik lanjutan dari baseline UAM. Berakhir di status Approved untuk handover manual tim IT Telin.';
+    'Header campaign User Access Review (UAR) bulanan (SLA tgl 15 bulan N+1; berakhir di Approved sebagai dasar eksekusi manual tim IT Telin).';
 
 
 -- -----------------------------------------------------------------------------
--- 11. UAR_REVIEW_ITEM
---     Individual User x Role snapshot reviewed in a UAR campaign.
---     Captures app_access_status ('ACTIVE'/'INACTIVE') from iam_user_application_access.
+-- 10. UAR_REVIEW_ITEM
+--     Individual User x Role review item (1 row per unique user+role pair),
+--     9 dynamic LoV options in M_GENERAL_VARIABLE, BA max 1 year, & Direct User-App.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uar_review_item (
-    id                         UUID         NOT NULL DEFAULT gen_random_uuid(),
-    uar_campaign_id            UUID         NOT NULL,
-    target_user_id             VARCHAR(64)  NOT NULL,
-    nik_snapshot               VARCHAR(32)  NULL,
-    user_name_snapshot         VARCHAR(255) NOT NULL,
-    email_snapshot             VARCHAR(255) NOT NULL,
-    unit_snapshot              VARCHAR(255) NULL,
-    position_code_snapshot     VARCHAR(64)  NULL,
-    position_snapshot          VARCHAR(255) NULL,
-    previous_position_snapshot VARCHAR(255) NULL,
-    wso2_role_id               VARCHAR(64)  NOT NULL,
-    role_name_snapshot         VARCHAR(255) NOT NULL,
-    app_access_status          VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
-    account_created_date       DATE         NULL,
-    last_login_at              TIMESTAMPTZ  NULL,
-    criteria                   VARCHAR(100) NULL,
-    exception_name             VARCHAR(255) NULL,
-    recommendation             VARCHAR(80)  NOT NULL,
-    justification              TEXT         NULL,
-    reviewer_comment           TEXT         NULL,
-    status                     VARCHAR(20)  NOT NULL DEFAULT 'Draft',
-    current_bpo_step           INTEGER      NOT NULL DEFAULT 0,
-    returned_from_step         INTEGER      NULL,
-    returned_to_step           INTEGER      NULL,
-    created_by                 VARCHAR(64)  NOT NULL,
-    updated_by                 VARCHAR(64)  NOT NULL,
-    created_at                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at                 TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    id                          UUID         NOT NULL DEFAULT gen_random_uuid(),
+    uar_campaign_id             UUID         NOT NULL,
+    target_user_id              VARCHAR(64)  NOT NULL,
+    nik_snapshot                VARCHAR(32)  NULL,
+    user_name_snapshot          VARCHAR(255) NOT NULL,
+    email_snapshot              VARCHAR(255) NOT NULL,
+    unit_snapshot               VARCHAR(255) NULL,
+    position_code_snapshot      VARCHAR(64)  NULL,
+    position_snapshot           VARCHAR(255) NULL,
+    previous_position_snapshot  VARCHAR(255) NULL,
+    wso2_role_id                VARCHAR(64)  NOT NULL,
+    role_name_snapshot          VARCHAR(255) NOT NULL,
+    app_access_status           VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
+    user_category               VARCHAR(20)  NOT NULL DEFAULT 'USER_ACTIVE',
+    follow_up_action_code       VARCHAR(100) NOT NULL DEFAULT 'OK_ACCORDING_TO_ASSIGNMENT',
+    action_type                 VARCHAR(30)  NOT NULL DEFAULT 'CERTIFY',
+    target_role_name            VARCHAR(255) NULL,
+    supporting_doc_ref          VARCHAR(255) NULL,
+    supporting_doc_valid_until  DATE         NULL,
+    account_created_date        DATE         NULL,
+    last_login_at               TIMESTAMPTZ  NULL,
+    criteria                    VARCHAR(100) NULL,
+    exception_name              VARCHAR(255) NULL,
+    recommendation              VARCHAR(255) NOT NULL,
+    justification               TEXT         NULL,
+    reviewer_comment            TEXT         NULL,
+    status                      VARCHAR(20)  NOT NULL DEFAULT 'Draft',
+    current_bpo_step            INTEGER      NOT NULL DEFAULT 0,
+    returned_from_step          INTEGER      NULL,
+    returned_to_step            INTEGER      NULL,
+    created_by                  VARCHAR(64)  NOT NULL,
+    updated_by                  VARCHAR(64)  NOT NULL,
+    created_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
 
     CONSTRAINT pk_uar_review_item
         PRIMARY KEY (id),
@@ -530,21 +506,12 @@ CREATE TABLE IF NOT EXISTS uar_review_item (
         UNIQUE (uar_campaign_id, target_user_id, wso2_role_id),
     CONSTRAINT chk_uar_review_item_app_access_status
         CHECK (app_access_status IN ('ACTIVE', 'INACTIVE')),
-    CONSTRAINT chk_uar_review_item_recommendation
-        CHECK (recommendation IN (
-            'Retain',
-            'Revoke',
-            'Modify',
-            'User active',
-            'OK according to assignment',
-            'Delete due to retirement',
-            'Delete for not logging in > 90 days',
-            'Delete because it does not match UAM',
-            'Role modification',
-            'Delete role',
-            'Delete due to mutation and/or promotion',
-            'Request exception'
-        )),
+    CONSTRAINT chk_uar_review_item_user_category
+        CHECK (user_category IN ('USER_ACTIVE', 'USER_REVIEW')),
+    CONSTRAINT chk_uar_review_item_follow_up_non_empty
+        CHECK (LENGTH(TRIM(follow_up_action_code)) > 0),
+    CONSTRAINT chk_uar_review_item_action_type
+        CHECK (action_type IN ('CERTIFY', 'DEACTIVATE_APP_USER', 'ACTIVATE_APP_USER')),
     CONSTRAINT chk_uar_review_item_status
         CHECK (status IN ('Draft', 'Pending', 'Returned', 'Approved')),
     CONSTRAINT chk_uar_review_item_current_bpo_step
@@ -560,9 +527,52 @@ CREATE TABLE IF NOT EXISTS uar_review_item (
 );
 
 COMMENT ON TABLE uar_review_item IS
-    'Snapshot item akses User x Role dalam campaign UAR, termasuk flag app_access_status (ACTIVE/INACTIVE) dari public.iam_user_application_access.';
-COMMENT ON COLUMN uar_review_item.app_access_status IS
-    'Status akses langsung user pada aplikasi saat Populate (INACTIVE bila pernah dinonaktifkan via FR-06 sementara Position & Role tetap utuh).';
+    'Snapshot item akses 1 baris per pasangan unik (User x Role) dalam campaign UAR, dengan 9 opsi follow_up_action_code dinamis dari m_general_variable.';
+COMMENT ON COLUMN uar_review_item.follow_up_action_code IS
+    'Referensi logis ke m_general_variable.variable_code (9 opsi dengan entity_group = ''UAR_FOLLOW_UP_ACTION'').';
+
+
+-- -----------------------------------------------------------------------------
+-- 10. USER_APPLICATION_STATUS_LOGS
+--     Immutable governance history companion for existing
+--     public.iam_user_application_access (linked to Approved UAR campaign)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_application_status_logs (
+    id                 UUID         NOT NULL DEFAULT gen_random_uuid(),
+    tenant_domain      VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
+    wso2_app_id        VARCHAR(64)  NOT NULL,
+    client_id          VARCHAR(128) NOT NULL,
+    target_user_id     VARCHAR(64)  NOT NULL,
+    uar_campaign_id    UUID         NULL,
+    previous_status    VARCHAR(20)  NOT NULL,
+    new_status         VARCHAR(20)  NOT NULL,
+    effective_date     DATE         NOT NULL,
+    reason             TEXT         NOT NULL,
+    changed_by_user_id VARCHAR(64)  NOT NULL,
+    changed_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    created_by         VARCHAR(64)  NOT NULL,
+    updated_by         VARCHAR(64)  NOT NULL,
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT pk_user_application_status_logs
+        PRIMARY KEY (id),
+    CONSTRAINT fk_user_app_status_logs_uar_campaign
+        FOREIGN KEY (uar_campaign_id)
+        REFERENCES uar_campaign (id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_user_app_status_logs_previous
+        CHECK (previous_status IN ('ACTIVE', 'INACTIVE')),
+    CONSTRAINT chk_user_app_status_logs_new
+        CHECK (new_status IN ('ACTIVE', 'INACTIVE')),
+    CONSTRAINT chk_user_app_status_logs_changed
+        CHECK (previous_status <> new_status),
+    CONSTRAINT chk_user_app_status_logs_reason_non_empty
+        CHECK (LENGTH(TRIM(reason)) > 0)
+);
+
+COMMENT ON TABLE user_application_status_logs IS
+    'Riwayat audit permanen perubahan status langsung User <-> Application (ACTIVE/INACTIVE) hasil keputusan UAR sebagai pendamping public.iam_user_application_access.';
 
 
 -- -----------------------------------------------------------------------------
@@ -626,6 +636,10 @@ COMMENT ON TABLE uar_approval_logs IS
 -- =============================================================================
 -- INDEXES (Foreign Keys, WSO2IS & Existing-Table References, Dashboard Queries)
 -- =============================================================================
+
+-- 0. m_general_variable
+CREATE INDEX IF NOT EXISTS idx_m_general_variable_group_active
+    ON m_general_variable (entity_group, is_active, sort_order);
 
 -- 1. application_pic_config
 CREATE INDEX IF NOT EXISTS idx_app_pic_config_wso2_app_id
@@ -694,8 +708,8 @@ CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_user_client
     ON user_application_status_logs (target_user_id, client_id, changed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_app_changed
     ON user_application_status_logs (wso2_app_id, changed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_uam_request
-    ON user_application_status_logs (uam_request_id);
+CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_uar_campaign
+    ON user_application_status_logs (uar_campaign_id);
 
 -- 10. uar_campaign
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_pic_config_id
@@ -726,6 +740,8 @@ CREATE INDEX IF NOT EXISTS idx_uar_review_item_app_access_status
     ON uar_review_item (uar_campaign_id, app_access_status);
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_bpo_step
     ON uar_review_item (uar_campaign_id, status, current_bpo_step);
+CREATE INDEX IF NOT EXISTS idx_uar_review_item_follow_up_action
+    ON uar_review_item (follow_up_action_code);
 
 -- 12. uar_approval_logs
 CREATE INDEX IF NOT EXISTS idx_uar_approval_logs_campaign_acted
@@ -736,5 +752,123 @@ CREATE INDEX IF NOT EXISTS idx_uar_approval_logs_actor_user
     ON uar_approval_logs (actor_user_id);
 CREATE INDEX IF NOT EXISTS idx_uar_approval_logs_affected_items_gin
     ON uar_approval_logs USING GIN (affected_item_ids);
+
+
+-- =============================================================================
+-- SEED DATA: M_GENERAL_VARIABLE (Idempotent — 9 UAR LoV Options & App Configs)
+-- =============================================================================
+INSERT INTO m_general_variable (
+    entity_group, variable_code, variable_label, description, sort_order, extra_config, is_active, created_by, updated_by
+)
+VALUES
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'OK_ACCORDING_TO_ASSIGNMENT',
+        'Tetap Aktif Sesuai Penugasan',
+        'User tetap aktif sesuai penugasan (wajib BA Penugasan maks. 1 tahun untuk User Review).',
+        1,
+        '{"requiresBaForUserReview": true, "maxBaOneYear": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'ROLE_MODIFICATION',
+        'Perubahan Role',
+        'Modifikasi role user sesuai jabatan terbaru (wajib role tujuan dan BA Perubahan Role).',
+        2,
+        '{"requiresTargetRole": true, "requiresBa": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'REQUEST_EXCEPTION',
+        'Pengecualian Khusus (Exception)',
+        'Pengecualian khusus dengan NDE dan BA Exception (masa berlaku maks. 1 tahun).',
+        3,
+        '{"requiresBa": true, "maxBaOneYear": true, "requiresNde": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'DELETE_ROLE',
+        'Hapus Role Spesifik',
+        'Hapus role spesifik tertentu tanpa menghapus akun user pada aplikasi.',
+        4,
+        '{"fullDeactivate": false}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'DELETE_RETIREMENT',
+        'Hapus karena Pensiun',
+        'Hapus seluruh role/akses user karena pensiun.',
+        5,
+        '{"fullDeactivate": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'DELETE_INACTIVE_90_DAYS',
+        'Hapus karena Tidak Login > 90 Hari',
+        'Hapus seluruh role/akses user karena tidak pernah login lebih dari 90 hari.',
+        6,
+        '{"fullDeactivate": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'DELETE_MISMATCH_UAM',
+        'Hapus karena Tidak Sesuai UAM',
+        'Hapus seluruh role/akses user karena tidak sesuai dengan matriks UAM.',
+        7,
+        '{"fullDeactivate": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'DELETE_MUTATION_PROMOTION',
+        'Hapus karena Mutasi / Promosi / Resign',
+        'Hapus seluruh role/akses user karena mutasi, promosi, atau resign.',
+        8,
+        '{"fullDeactivate": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'UAR_FOLLOW_UP_ACTION',
+        'REMOVE_USER_FROM_APP',
+        'Hapus / Nonaktifkan User dari Aplikasi Langsung',
+        'Nonaktifkan atau hapus akses user pada aplikasi secara langsung tanpa mengubah Position maupun Role.',
+        9,
+        '{"fullDeactivate": true, "directAppUserRemoval": true}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'SYSTEM_SLA_CONFIG',
+        'REPORTING_DAY_OF_NEXT_MONTH',
+        'Tanggal SLA Pelaporan Bulan N+1',
+        'Batas tanggal pelaporan UAM dan UAR pada bulan berikutnya.',
+        1,
+        '{"dayOfMonth": 15, "timezone": "Asia/Jakarta"}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'APP_PERIOD_TYPE',
+        'QUARTERLY',
+        'Quarterly (Triwulanan)',
+        'Pilihan tipe periode triwulanan pada konfigurasi aplikasi.',
+        1,
+        '{"defaultFor": "UAM"}'::jsonb,
+        TRUE, 'system', 'system'
+    ),
+    (
+        'APP_PERIOD_TYPE',
+        'MONTHLY',
+        'Monthly (Bulanan)',
+        'Pilihan tipe periode bulanan pada konfigurasi aplikasi.',
+        2,
+        '{"defaultFor": "UAR"}'::jsonb,
+        TRUE, 'system', 'system'
+    )
+ON CONFLICT (entity_group, variable_code) DO NOTHING;
 
 COMMIT;

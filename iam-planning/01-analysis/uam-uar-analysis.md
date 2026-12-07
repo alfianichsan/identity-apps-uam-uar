@@ -1,7 +1,7 @@
 # Analisa Proses Bisnis & Arsitektur Flow UAM dan UAR — IAM-Telin
 
 > **Deliverable 1 (Analysis)** — Proyek **IAM-Telin** berbasis kustomisasi **WSO2 Identity Server v7.3.x** (`apps/console` & `features/admin.applications.v1`).
-> Dokumen ini memuat analisa **High-Level** dan **Low-Level Detail** dengan mengadopsi koreksi domain terbaru IAM-Telin serta rekonsiliasi terhadap database eksisting [shared_added_table.sql](../database/existing/shared_added_table.sql).
+> Dokumen ini memuat analisa **High-Level** dan **Low-Level Detail** dengan menjadikan [Highlight_Guidelines_UAM_UAR_Technical.pdf](../references/Highlight_Guidelines_UAM_UAR_Technical.pdf) **hanya sebagai referensi alur proses untuk Bagian E (UAM) dan Bagian F (UAR)**, serta rekonsiliasi terhadap database eksisting [shared_added_table.sql](../database/existing/shared_added_table.sql).
 
 ---
 
@@ -12,6 +12,37 @@ Proyek **IAM-Telin** menambahkan modul tata kelola akses (*Access Governance*) d
 ### Batasan Scope Eksekusi Fase Saat Ini
 - **Batas Akhir Workflow = Status `Approved`:** Seluruh alur persetujuan pada modul **UAM** maupun **UAR** berjalan secara digital dari tahap penyusunan (`Draft`), pengajuan (`Pending`), pengembalian/revisi (`Returned`), hingga persetujuan final berjenjang (**`Approved`**).
 - **Eksekusi Manual oleh Tim IT Telin (Manual Handover):** Pada fase implementasi saat ini, **belum terdapat mekanisme *auto-provisioning* maupun *auto-revocation*** langsung ke aplikasi target ataupun perubahan role otomatis pasca-approval. Hasil akhir tiket UAM dan campaign UAR yang berstatus **`Approved`** (berupa laporan/ekspor CSV beserta riwayat approval dan NDE) menjadi **dokumen otorisasi resmi** bagi tim **IT Telin** untuk mengeksekusi penambahan, modifikasi, atau pencabutan hak akses secara manual pada aplikasi target / WSO2IS.
+
+---
+
+## 1B. Referensi Proses Bisnis UAM & UAR (Bagian E & Bagian F)
+
+Dokumen [Highlight_Guidelines_UAM_UAR_Technical.pdf](../references/Highlight_Guidelines_UAM_UAR_Technical.pdf) digunakan **sebatas referensi alur proses bisnis untuk Bagian E (UAM) dan Bagian F (UAR)**. Seluruh ruang lingkup di luar Bagian E dan Bagian F berada di luar cakupan sistem IAM-Telin.
+
+### 1B.1. Ketentuan Proses UAM — Referensi Bagian E
+1. **Siklus & SLA Pelaporan:** Siklus baku UAM mengikuti konfigurasi periode aplikasi (**Triwulanan / *Quarterly*** atau **Bulanan / *Monthly***) dengan batas pelaporan SLA **tanggal 15 bulan N+1** setelah periode berakhir (mis. Q1 → 15 April, Q4 → 15 Januari tahun berikutnya).
+2. **Tampilan Detail Aplikasi UAM (*History-First*):** Saat pengguna membuka detail aplikasi di halaman UAM, tampilan pertama hanya menampilkan **Tabel History UAM** (`Request`, `Periode`, `SLA Pelaporan`, `Tahap Approval`, `Status`, `Aksi`); **Matriks Boolean `Position × Role`** ditampilkan pada form pembuatan/pengajuan request dan halaman detail request (tanpa input jenis siklus, memo perbandingan, maupun referensi dokumen SoD pada form buat request).
+3. **Prinsip Independensi Final Approver:** Penyetuju akhir (*final approver*) tidak boleh memiliki user akses aktif pada aplikasi yang sedang disetujui; bila memiliki akses, persetujuan akhir dieskalasi ke pejabat satu tingkat lebih tinggi.
+
+### 1B.2. Ketentuan Proses UAR, Granularitas 1 Baris per `User × Role` & 9 Opsi Tindak Lanjut Dinamis — Referensi Bagian F
+1. **Siklus, SLA & Batas Workflow:** UAR dilaksanakan **Bulanan (*Monthly*)** dengan SLA pelaporan **tanggal 15 bulan N+1**. Alur persetujuan berhenti pada status akhir **`Approved`** oleh BPO sebagai dasar eksekusi manual tim IT Telin.
+2. **Granularitas Tabel Review (`1 Baris = 1 Pasangan User × Role`):** Apabila seorang user memiliki lebih dari satu role pada aplikasi yang sama (misal User A memiliki 3 role), maka tabel review UAR menampilkan **baris sejumlah role yang dimiliki user tersebut (3 baris terpisah)** agar Drafter UAR dan BPO dapat menentukan tindak lanjut secara spesifik per role.
+3. **Klasifikasi Status User:** Item user diklasifikasikan menjadi **`User Active`** dan **`User Review`**. Untuk `User Review` yang dipertahankan sesuai penugasan (`OK_ACCORDING_TO_ASSIGNMENT`) maupun pengecualian (`REQUEST_EXCEPTION`), wajib melampirkan Berita Acara (BA) dengan masa berlaku maks. 1 tahun.
+4. **9 Opsi Tindak Lanjut UAR Bersumber Dinamis dari API (*List of Value*):**
+   - Pilihan tindak lanjut UAR **tidak di-*hardcode* di frontend**, melainkan dimuat secara dinamis dari API *List of Value* (`GET /api/uam-uar/v1/variables?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true`) yang bersumber dari tabel master general variable (**`M_GENERAL_VARIABLE`**).
+   - Terdiri dari **9 opsi bersih** (8 opsi merujuk Bagian F.4 poin `a`–`h` + 1 opsi hapus/nonaktifkan user dari aplikasi langsung):
+
+| No | Kode (`variable_code`) | Label Tindak Lanjut (`variable_label`) | Dampak Akses | Syarat Metadata / Dokumen Pendukung (`extra_config`) |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | `OK_ACCORDING_TO_ASSIGNMENT` | **Tetap Aktif Sesuai Penugasan** | Akses tetap aktif | Untuk `User Review` wajib **BA Penugasan** (berlaku maks. 1 tahun). |
+| 2 | `ROLE_MODIFICATION` | **Perubahan Role** | Modifikasi role oleh tim IT Telin | Wajib **Role Tujuan** + **BA Perubahan Role**. |
+| 3 | `REQUEST_EXCEPTION` | **Pengecualian Khusus (Exception)** | Pengecualian khusus | Wajib **NDE** + **BA Exception** (berlaku maks. 1 tahun). |
+| 4 | `DELETE_ROLE` | **Hapus Role Spesifik** | Hapus role tertentu pada baris ini saja | User tetap dapat mempertahankan role lainnya. |
+| 5 | `DELETE_RETIREMENT` | **Hapus karena Pensiun** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 6 | `DELETE_INACTIVE_90_DAYS` | **Hapus karena Tidak Login > 90 Hari** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 7 | `DELETE_MISMATCH_UAM` | **Hapus karena Tidak Sesuai UAM** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 8 | `DELETE_MUTATION_PROMOTION` | **Hapus karena Mutasi / Promosi / Resign** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 9 | `REMOVE_USER_FROM_APP` | **Hapus / Nonaktifkan User dari Aplikasi Langsung** | Nonaktifkan/hapus akses langsung user pada aplikasi (`iam_user_application_access`) | `Position` & `Role` user tetap utuh; eksekusi manual tim IT Telin pasca-Approved. |
 
 ---
 
@@ -32,42 +63,37 @@ Proyek **IAM-Telin** menambahkan modul tata kelola akses (*Access Governance*) d
 
 ### 2.2. Koreksi Arsitektur: Dual Access Mapping Model di UAM (Role-Based vs Direct User-Application)
 
-Salah satu klarifikasi domain paling krusial pada IAM-Telin adalah bahwa modul **UAM** mengelola **dua model pemetaan akses secara berdampingan (*Dual Access Mapping Model*)** yang saling melengkapi namun **terisolasi secara operasional**:
+Salah satu klarifikasi domain paling krusial pada IAM-Telin adalah pemisahan batas tanggung jawab yang tegas antara modul **UAM** dan modul **UAR**:
 
-#### Model 1 — Role-Based Mapping (`User ↔ Position ↔ Role ↔ Application`)
+#### Domain UAM — Role-Based Matrix Mapping (`Position × Role` per Aplikasi)
 1. **Pembuatan & Registrasi Role Aplikasi (Level WSO2IS — BUKAN di Modul UAM):**
-   - Definisi teknis **Role Aplikasi** (*Application Roles* dengan `audience.type = APPLICATION` dan `audience.value = <applicationId>`) secara arsitektur WSO2IS v7.3.x dibuat dan dikelola pada menu **Application / Roles** di WSO2IS (`GET /scim2/v2/Roles?filter=audience.value eq {appId}`).
+   - Definisi teknis **Role Aplikasi** (*Application Roles* dengan `audience.type = APPLICATION` atau `ORGANIZATION` yang diasosiasikan ke aplikasi) dibuat dan dikelola pada menu **Applications → Detail Aplikasi → Tab Roles** di WSO2IS (`GET /api/server/v1/applications/{id}` + `GET /scim2/v2|v3/Roles?filter=audience.value eq {appId}`).
    - Modul UAM **tidak menciptakan ulang definisi role dari nol**, melainkan **membaca/mensinkronkan** daftar Role resmi aplikasi dari WSO2IS sebagai sumbu X (kolom) matriks.
 2. **Master Position / Jabatan & Mapping Group (Sumber HRIS & Tabel Existing `shared_added_table.sql`):**
    - Data karyawan, jabatan (`position_code`, `position_short_name`, `position_long_name`), unit/divisi, tanggal efektif jabatan (`position_effective_date`), dan tanggal pensiun (`retirement_date`) sudah tersedia pada tabel eksisting **`public.hr_user`**.
    - Relasi jabatan ke IAM Group sudah tersedia pada tabel eksisting **`public.position_group_mapping`** (`position_code` ↔ `group_id`) beserta audit trigger **`public.position_group_mapping_history`**.
 3. **Peran Modul UAM untuk Matriks X-Y Boolean RBAC:**
    - Memetakan **Position (sumbu Y / baris dari `hr_user.position_code`, dengan metadata *read-only* `userCount`)** terhadap **Role Aplikasi (sumbu X / kolom dari WSO2IS Application Roles)** dalam bentuk **Tabel Matriks X-Y berbasis Checkbox (`Granted` / `Not Granted`)** — bukan pengatur jumlah angka.
-   - Drafter UAM mencentang (`GRANT` / `Ditambahkan`) atau menghapus centang (`REVOKE` / `Dicabut`) hak akses role per Position untuk ditinjau secara visual (diff terhadap baseline) dan disetujui secara berjenjang oleh **Application Owner (`AO 1..N`)**. Setelah berstatus **`Approved`**, mapping boolean inilah yang menjadi **baseline resmi (`position_role_matrix`)** yang ditarik ke modul **UAR** untuk mendeteksi kesesuaian akses user (`OK according to assignment` vs `Delete because it does not match UAM`).
+   - Drafter UAM mencentang (`GRANT` / `Ditambahkan`) atau menghapus centang (`REVOKE` / `Dicabut`) hak akses role per Position untuk ditinjau secara visual (diff terhadap baseline) dan disetujui secara berjenjang oleh **Application Owner (`AO 1..N`)**. Setelah berstatus **`Approved`**, mapping boolean inilah yang menjadi **baseline resmi (`position_role_matrix`)** yang ditarik ke modul **UAR** serta dasar handover ke tim IT Telin.
 
-#### Model 2 — Direct Application User Mapping (`User ↔ Application`)
-- Selain pemetaan lewat jabatan dan role, entitas **User juga ter-mapping secara langsung dengan Application** pada tabel eksisting **`public.iam_user_application_access`** (`user_id`, `client_id`, `is_enabled`, `remarks`, `updated_at`).
-- **Tujuan Operasional (*Direct User Deactivation / Activation*):** Memungkinkan Drafter UAM mengajukan **penonaktifan (atau pengaktifan ulang) status user pada satu aplikasi tertentu secara langsung** (`ACTIVE` ↔ `INACTIVE` / `is_enabled = false`) — misalnya saat cuti panjang, suspensi operasional, atau pembatasan sementara pada Aplikasi A — **tanpa mengganggu, menghapus, atau menginterupsi data `Position` (jabatan di `hr_user`) maupun `Role` (di WSO2IS / `position_role_matrix`)** yang dimiliki user tersebut, dan **tanpa memengaruhi akses user pada aplikasi lain**.
-- Proses penonaktifan langsung ini tetap wajib melewati tata kelola UAM (**Drafter UAM → Approval berjenjang `AO 1..N` → Final `Approved` → Handover Manual ke tim IT Telin** untuk mengubah flag `is_enabled` di `public.iam_user_application_access` dan mencatat riwayat di `user_application_status_logs`).
+#### Domain UAR — Review Berkala & Direct User-to-Application Activation / Deactivation (`User ↔ Application`)
+- Selain melaksanakan sertifikasi berkala atas baseline matriks UAM, modul **UAR** adalah tempat **Drafter UAR** meninjau daftar user pada suatu aplikasi dan **mengaktifkan (`Activate`) atau menonaktifkan (`Deactivate`) akses user secara langsung pada aplikasi tersebut (`User ↔ Application`)** berbasis tabel eksisting **`public.iam_user_application_access`** (`user_id`, `client_id`, `is_enabled`, `remarks`, `updated_at`).
+- **Tujuan Operasional (*Direct User Activation / Deactivation* di UAR):** Memungkinkan Drafter UAR mengajukan penonaktifan atau pengaktifan ulang status akses user pada satu aplikasi tertentu (`ACTIVE` ↔ `INACTIVE` / `is_enabled = false | true`) — misalnya saat review berkala, cuti panjang, atau pembatasan sementara pada Aplikasi A — **tanpa mengubah, menghapus, atau menginterupsi data `Position` (jabatan di `hr_user`) maupun `Role` (di WSO2IS / `position_role_matrix`)** milik user tersebut, dan **tanpa memengaruhi akses user pada aplikasi lain**.
+- Proses aktivasi/deaktivasi langsung ini berjalan dalam tata kelola UAR (**Drafter UAR → Approval berjenjang Business Process Owner `BPO 1..N` dengan Return berjenjang → Final `Approved` → Handover Manual ke tim IT Telin** untuk mengubah `is_enabled` di `public.iam_user_application_access` dan mencatat riwayat di `user_application_status_logs`).
 
 ```text
-                       ┌── [Model 1: Role-Based Mapping] ─────────────────────────────────┐
-[WSO2IS App Roles] ────┤   Sumbu X (Role) x Sumbu Y (hr_user.position_code)               │
-[public.hr_user]       │   -> Matriks Position x Role (position_role_matrix)              │
-[position_group_map]   └──────────────────────────────────────────────────────┐           │
-                                                                              ▼           │
-                       ┌── [Model 2: Direct User-App Mapping] ──────────> [MODUL UAM]     │
-[public.iam_user_      │   User <-> Application (is_enabled: true/false)      │           │
- application_access] ──┤   Deactivate/Activate User TANPA ubah Position/Role  │ (AO 1..N) │
-                       └──────────────────────────────────────────────────────┘           │
-                                                                              ▼
-                                                            [Baseline UAM Approved (Matriks + Status User-App)]
-                                                                              │
-                                                                              ▼
-                                                          [MODUL UAR: Sertifikasi Periodik (BPO 1..N)]
-                                                                              │ (Final Approved + Laporan Export)
-                                                                              ▼
-                                                          [Handover Manual -> Tim IT Telin Executor]
+[WSO2IS App Roles] ────┐
+[public.hr_user]       ├─► [MODUL UAM: Matriks Boolean Position x Role]
+[position_group_map] ──┘       │ (Drafter UAM -> AO 1..N -> Approved)
+                               ▼
+                 [Baseline UAM Approved (position_role_matrix)]
+                               │
+[public.iam_user_              ▼
+ application_access] ────► [MODUL UAR: Review Akses & Direct User Activate/Deactivate]
+  (User <-> App switch         │ (Drafter UAR -> BPO 1..N -> Approved;
+   tanpa ubah Position/Role)   │  Position & Role tetap utuh saat Deactivate/Activate)
+                               ▼
+                 [Handover Manual -> Tim IT Telin Executor]
 ```
 
 ---
@@ -80,7 +106,7 @@ Salah satu klarifikasi domain paling krusial pada IAM-Telin adalah bahwa modul *
    - Daftar akses aktif dari WSO2IS Roles (`/scim2/v2/Roles`, `/scim2/v3/Roles/{id}`) dan **status mapping langsung User ↔ Aplikasi** dari `public.iam_user_application_access` (`is_enabled = true` → `ACTIVE`, `is_enabled = false` → `INACTIVE`),
    - Data kepegawaian terkini dari `public.hr_user` (`position_code`, `position_effective_date`, `unit_long_name`, `retirement_date`),
    - Baseline matriks UAM (`position_role_matrix`) untuk mendeteksi penyimpangan (`Delete because it does not match UAM`, `Delete due to retirement`, `Delete due to mutation and/or promotion`).
-   - **Dampak Status `INACTIVE` dari Direct User Deactivation terhadap UAR:** Jika seorang user sebelumnya dinonaktifkan secara langsung pada Aplikasi A melalui UAM (`is_enabled = false`), data `Position` dan `Role` user tersebut tetap utuh. Saat campaign UAR berikutnya ditarik, `uar_review_item` tetap memunculkan user tersebut dengan penanda eksplisit **`app_access_status = INACTIVE`** agar Drafter UAR dan **BPO (`BPO 1..N`)** dapat menilai secara akurat apakah status nonaktif dipertahankan, akses role perlu dicabut permanen (`Revoke` / `Delete role`), atau perlu diajukan pengaktifan kembali melalui UAM.
+   - **Pengelolaan Status `ACTIVE` / `INACTIVE` User per Aplikasi di UAR:** Di dalam modul **UAR**, Drafter UAR meninjau status `app_access_status` (`ACTIVE` / `INACTIVE` dari `public.iam_user_application_access`) dan dapat langsung mengajukan aksi **`DEACTIVATE_APP_USER`** atau **`ACTIVATE_APP_USER`** pada satu aplikasi tanpa mengubah `Position` maupun `Role` user. Keputusan tersebut disetujui berjenjang oleh **BPO (`BPO 1..N`)** hingga `Approved` sebagai dasar handover manual tim IT Telin.
 3. **Output UAR ke IT Telin:** Setelah disetujui seluruh rantai **BPO (`BPO 1..N`)**, hasil sertifikasi (item `Retain`, `Revoke`, `Modify`, `Request exception`, dll., lengkap dengan status `app_access_status`) diekspor sebagai dasar eksekusi manual tim IT Telin, dan temuan perubahan matriks dapat menjadi pemicu pembaruan pada siklus UAM berikutnya.
 
 ### 2.4. Aturan Validasi & Segregation of Duties (SoD) pada Konfigurasi PIC
@@ -148,23 +174,27 @@ sequenceDiagram
 
 ---
 
-### 3.2. Flow 2: Siklus End-to-End UAM (Filter → Alert Jadwal → Matriks X-Y → AO 1..N → Handover IT Telin)
+### 3.2. Flow 2: Siklus End-to-End UAM (Filter → Tabel History UAM → Form/Detail Matriks X-Y → AO 1..N → Handover IT Telin)
+
+> **Pola UI Halaman Detail Aplikasi UAM:** Ketika pengguna memilih sebuah aplikasi di menu UAM, tampilan pertama yang muncul **hanya Tabel History UAM** (riwayat pengajuan per periode, SLA tanggal 15 bulan N+1, tahap approval, serta status). **Tabel Matriks Boolean `Position × Role`** hanya tampil di dalam form **Buat Request UAM** dan **Detail Request UAM**.
 
 #### Flowchart — Flow 2 (UAM)
 
 ```mermaid
 flowchart TD
     Start(["Drafter UAM / AO membuka Sidebar: UAM & UAR -> UAM"]) --> FilterApp["Filter Daftar Aplikasi: Hanya Aplikasi dengan Konfigurasi UAM Lengkap"]
-    FilterApp --> SelectApp["Pilih Aplikasi -> Buka Detail Aplikasi UAM"]
-    SelectApp --> CheckSched{"Sudah Ada Request UAM pada Periode Kalender Berjalan (Kuartal saat ini jika Quarterly / YYYY-MM saat ini jika Monthly)?"}
-    CheckSched -- "Belum Ada" --> ShowAlert["Tampilkan Alert severity=info di Bagian Atas Halaman Detail Aplikasi"]
-    CheckSched -- "Sudah Ada" --> RenderMatrix["Tampilkan Tabel Matriks X-Y Boolean (Checkbox Position x Role WSO2IS)"]
-    ShowAlert --> RenderMatrix
-    RenderMatrix --> Draft["Drafter UAM Centang / Hapus Centang Role per Position (Diff: Ditambahkan / Dicabut)"]
-    Draft --> Submit{"Simpan Draft atau Submit ke AO?"}
-    Submit -- "Simpan Draft" --> StatusDraft["Status: Draft"]
-    StatusDraft --> Draft
+    FilterApp --> SelectApp["Pilih Aplikasi -> Tampil Halaman Awal: HANYA Tabel History UAM"]
+    SelectApp --> CheckSched{"Sudah Ada Request UAM pada Periode Kalender Berjalan?"}
+    CheckSched -- "Belum Ada" --> ShowAlert["Tampilkan Alert severity=info + SLA Tgl 15 Bulan N+1"]
+    CheckSched -- "Sudah Ada" --> HistoryTable["Tampilkan Tabel History UAM (Request, Periode, SLA, Tahap Approval, Status)"]
+    ShowAlert --> HistoryTable
+    HistoryTable --> ActionChoice{"Aksi Pengguna"}
+    ActionChoice -- "Klik Lihat Detail" --> DetailView["Buka Detail Request: Snapshot Matriks Position x Role + Diff + Riwayat Approval"]
+    ActionChoice -- "Klik Buat Request UAM" --> FormMatrix["Buka Form Request: Isi Nama Request & Centang Checkbox Matriks Position x Role"]
+    FormMatrix --> Submit{"Simpan Draft atau Submit ke AO?"}
+    Submit -- "Simpan Draft" --> StatusDraft["Status: Draft (Kembali Tercatat di Tabel History UAM)"]
     Submit -- "Submit ke AO" --> PendingAO["Status: Pending (Kirim ke AO Step k, mulai k=1)"]
+    DetailView --> PendingAO
     PendingAO --> DecisionAO{"Keputusan Application Owner (AO Step k)"}
     DecisionAO -- "Return (Wajib Remarks)" --> CheckReturnAO{"Apakah k > 1?"}
     CheckReturnAO -- "Ya (k > 1)" --> ReturnPrevAO["Status: Returned ke AO Step k-1 (current_step = k-1)"]
@@ -172,13 +202,13 @@ flowchart TD
     ReviewPrevAO -- "Teruskan Ulang (Approve / Resubmit)" --> PendingAO
     ReviewPrevAO -- "Return Lebih Lanjut (Wajib Remarks)" --> CheckReturnAO
     CheckReturnAO -- "Tidak (k == 1)" --> StatusReturn["Status: Returned ke Drafter UAM (current_step = 0)"]
-    StatusReturn --> Draft
-    DecisionAO -- "Approve" --> CheckLastAO{"Apakah k == N (AO Terakhir)?"}
+    StatusReturn --> FormMatrix
+    DecisionAO -- "Approve" --> CheckLastAO{"Apakah k == N (AO Terakhir — Non-User Aplikasi)?"}
     CheckLastAO -- "Tidak (k < N)" --> NextAO["Naik ke AO Step k+1"]
     NextAO --> PendingAO
-    CheckLastAO -- "Ya (k == N)" --> Approved["Status: Approved (Final)"]
-    Approved --> Handover["Export Laporan / Matriks Approved -> Handover Manual ke Tim IT Telin"]
-    Handover --> End(["Selesai (Eksekusi Manual oleh IT Telin)"])
+    CheckLastAO -- "Ya (k == N)" --> Approved["Status: Approved (Update Baseline Matriks)"]
+    Approved --> Handover["Export CSV -> Handover Manual IT Telin"]
+    Handover --> End(["Selesai"])
 ```
 
 #### Sequence Diagram — Flow 2 (UAM dengan Return Berjenjang)
@@ -225,50 +255,7 @@ sequenceDiagram
 
 ---
 
-### 3.2B. Flow 2B: Penonaktifan / Pengaktifan User Langsung pada Level Aplikasi (*Direct User Deactivation*)
-
-Use case ini berjalan di dalam modul **UAM** untuk menonaktifkan (atau mengaktifkan kembali) status user secara langsung pada satu aplikasi spesifik **tanpa mengubah atau menghapus `Position` maupun `Role` user tersebut**.
-
-#### Flowchart — Flow 2B (Direct User Deactivation on Application)
-
-```mermaid
-flowchart TD
-    Start(["Drafter UAM membuka Detail Aplikasi UAM -> Daftar User Aplikasi"]) --> SelectUser["Pilih User Target dengan Status Aktif (is_enabled = true)"]
-    SelectUser --> CreateReq["Buat UAM Request Tipe USER_APP_STATUS_CHANGE (Aksi: DEACTIVATE_APP_USER, Effective Date, Reason)"]
-    CreateReq --> Guard["Validasi Sistem: position_code = NULL & wso2_role_id = NULL (Position & Role Tidak Diubah)"]
-    Guard --> SubmitAO["Submit ke Application Owner (AO Step 1 -> Status: Pending)"]
-    SubmitAO --> DecisionAO{"Keputusan Application Owner (AO Step k)"}
-    DecisionAO -- "Return (Wajib Remarks)" --> ReturnStepB{"Apakah k > 1?"}
-    ReturnStepB -- "Ya (k > 1)" --> PrevAOB["Status: Returned ke AO Step k-1 (mundur 1 tahap)"]
-    PrevAOB --> DecisionAO
-    ReturnStepB -- "Tidak (k == 1)" --> Returned["Status: Returned ke Drafter UAM (step = 0)"]
-    Returned --> CreateReq
-    DecisionAO -- "Approve" --> CheckLast{"Apakah k == N (AO Terakhir)?"}
-    CheckLast -- "Tidak (k < N)" --> NextAO["Lanjut ke AO Step k+1"]
-    NextAO --> DecisionAO
-    CheckLast -- "Ya (k == N)" --> Approved["Status: Approved (Final)"]
-    Approved --> Handover["Handover Manual ke Tim IT Telin (Laporan Approved + Target User & Client ID)"]
-    Handover --> ManualExec["IT Telin Update public.iam_user_application_access (is_enabled = false) + Catat user_application_status_logs"]
-    ManualExec --> Intact["Hasil: User INACTIVE di Aplikasi A; Position di hr_user & Role WSO2IS Tetap Utuh"]
-    Intact --> End(["Selesai (Tercermin sebagai app_access_status=INACTIVE pada UAR Berikutnya)"])
-```
-
-#### State Transition Status User per Aplikasi (`User ↔ Application`)
-
-```mermaid
-stateDiagram-v2
-    [*] --> ACTIVE : Mapping awal (iam_user_application_access.is_enabled = true)
-    ACTIVE --> DEACTIVATION_PENDING : Drafter UAM submit DEACTIVATE_APP_USER (Role & Position utuh)
-    DEACTIVATION_PENDING --> ACTIVE : AO Return / Batal
-    DEACTIVATION_PENDING --> INACTIVE : AO 1..N Final Approved + Eksekusi Manual IT Telin (is_enabled = false)
-    INACTIVE --> ACTIVATION_PENDING : Drafter UAM submit ACTIVATE_APP_USER
-    ACTIVATION_PENDING --> INACTIVE : AO Return / Batal
-    ACTIVATION_PENDING --> ACTIVE : AO 1..N Final Approved + Eksekusi Manual IT Telin (is_enabled = true)
-```
-
----
-
-### 3.3. Flow 3: Siklus End-to-End UAR (Lanjutan UAM → Filter → Alert Jadwal → Review → BPO 1..N → Handover IT Telin)
+### 3.3. Flow 3: Siklus End-to-End UAR (Lanjutan UAM → Filter → Alert Jadwal → Review & Activate/Deactivate User → BPO 1..N → Handover IT Telin)
 
 #### Flowchart — Flow 3 (UAR)
 
@@ -281,7 +268,7 @@ flowchart TD
     CheckSched -- "Sudah Ada" --> ListCampaign["Tampilkan Daftar Campaign UAR Aplikasi"]
     ShowAlert --> ListCampaign
     ListCampaign --> Create["Drafter UAR Buat Campaign & Populate Baseline dari UAM + WSO2IS + hr_user"]
-    Create --> ReviewItem["Drafter Evaluasi Tiap Item: Pilih 12 Rekomendasi + Isi Justifikasi + NDE"]
+    Create --> ReviewItem["Drafter Evaluasi Tiap Item: Pilih Tindak Lanjut UAR (dari API LoV) + Isi Justifikasi + NDE"]
     ReviewItem --> SubmitBPO["Bulk / Partial Submit Item Terpilih ke BPO (Item Status: Pending)"]
     SubmitBPO --> ReviewBPO{"Keputusan Business Process Owner (BPO Step m)"}
     ReviewBPO -- "Return (Wajib Remarks)" --> CheckReturnBPO{"Apakah m > 1?"}
@@ -347,6 +334,47 @@ sequenceDiagram
     Drafter->>IT: Handover Laporan UAR Approved & NDE untuk eksekusi manual IT Telin
 ```
 
+### 3.3B. Flow 3B (di dalam UAR): Penonaktifan / Pengaktifan User Langsung pada Level Aplikasi (*Direct User Activation / Deactivation*)
+
+Use case ini berada di dalam modul **UAR** agar **Drafter UAR** dapat menonaktifkan (`Deactivate`) atau mengaktifkan kembali (`Activate`) akses seorang user secara langsung pada satu aplikasi spesifik **tanpa mengubah atau menghapus `Position` maupun `Role` user tersebut**, melalui persetujuan berjenjang **Business Process Owner (`BPO 1..N`)**.
+
+#### Flowchart — Flow 3B (Direct User Activation / Deactivation di UAR)
+
+```mermaid
+flowchart TD
+    Start(["Drafter UAR membuka Detail Aplikasi UAR -> Daftar User Aplikasi"]) --> SelectUser["Pilih User Target (Status ACTIVE / INACTIVE di public.iam_user_application_access)"]
+    SelectUser --> CreateItem["Ajukan Aksi UAR: DEACTIVATE_APP_USER atau ACTIVATE_APP_USER (Effective Date, Reason)"]
+    CreateItem --> Guard["Validasi Isolasi: Position (hr_user) & Role (WSO2IS / position_role_matrix) Tetap Utuh"]
+    Guard --> SubmitBPO["Submit ke Business Process Owner (BPO Step 1 -> Status: Pending)"]
+    SubmitBPO --> DecisionBPO{"Keputusan Business Process Owner (BPO Step m)"}
+    DecisionBPO -- "Return (Wajib Remarks)" --> ReturnStepB{"Apakah m > 1?"}
+    ReturnStepB -- "Ya (m > 1)" --> PrevBPOB["Status: Returned ke BPO Step m-1 (mundur 1 tahap)"]
+    PrevBPOB --> DecisionBPO
+    ReturnStepB -- "Tidak (m == 1)" --> Returned["Status: Returned ke Drafter UAR (step = 0)"]
+    Returned --> CreateItem
+    DecisionBPO -- "Approve" --> CheckLast{"Apakah m == N (BPO Terakhir)?"}
+    CheckLast -- "Tidak (m < N)" --> NextBPO["Lanjut ke BPO Step m+1"]
+    NextBPO --> DecisionBPO
+    CheckLast -- "Ya (m == N)" --> Approved["Status: Approved (Final)"]
+    Approved --> Handover["Handover Manual ke Tim IT Telin (Laporan UAR Approved + Target User & Client ID)"]
+    Handover --> ManualExec["IT Telin Update public.iam_user_application_access (is_enabled = false/true) + Catat user_application_status_logs"]
+    ManualExec --> Intact["Hasil: Status User pada Aplikasi A Diperbarui; Position & Role Tetap Utuh"]
+    Intact --> End(["Selesai"])
+```
+
+#### State Transition Status User per Aplikasi (`User ↔ Application` pada UAR)
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE : Mapping awal (iam_user_application_access.is_enabled = true)
+    ACTIVE --> DEACTIVATION_PENDING : Drafter UAR submit DEACTIVATE_APP_USER (Role & Position utuh)
+    DEACTIVATION_PENDING --> ACTIVE : BPO Return / Batal
+    DEACTIVATION_PENDING --> INACTIVE : BPO 1..N Final Approved + Eksekusi Manual IT Telin (is_enabled = false)
+    INACTIVE --> ACTIVATION_PENDING : Drafter UAR submit ACTIVATE_APP_USER
+    ACTIVATION_PENDING --> INACTIVE : BPO Return / Batal
+    ACTIVATION_PENDING --> ACTIVE : BPO 1..N Final Approved + Eksekusi Manual IT Telin (is_enabled = true)
+```
+
 ---
 
 ## 4. State Machine & Matrix Interaksi Antar Modul
@@ -393,5 +421,5 @@ stateDiagram-v2
 | **Application Detail → Tab `UAM UAR` (`#tab=application-pic`)** | Modul UAM | Menentukan: (1) apakah aplikasi tampil di daftar UAM (FR-03), (2) siapa Drafter UAM & rantai `AO 1..N`, dan (3) jadwal aktif UAM (Quarterly/Monthly) pemicu `<Alert severity="info">` (FR-01, FR-05). |
 | **Application Detail → Tab `UAM UAR` (`#tab=application-pic`)** | Modul UAR | Menentukan: (1) apakah aplikasi tampil di daftar UAR (FR-03), (2) siapa Drafter UAR & rantai `BPO 1..N`, dan (3) jadwal aktif UAR (Quarterly/Monthly) pemicu `<Alert severity="info">` (FR-01, FR-05). |
 | **Modul UAM** | Modul UAR | Matriks `Position × Role` (`position_role_matrix`), status akses langsung user-aplikasi (`public.iam_user_application_access` → `ACTIVE`/`INACTIVE`), dan tiket UAM `Approved` menjadi baseline perbandingan kepatuhan akses saat Drafter UAR melakukan *Populate* dan evaluasi item. |
-| **Modul UAM & Modul UAR** | **Executive Summary** | Menyediakan statistik real-time jumlah pengajuan (termasuk tiket `USER_APP_STATUS_CHANGE`), antrean persetujuan AO/BPO, status `Draft`/`Returned`/`Approved`, kepatuhan jadwal (belum dibuat / overdue), serta breakdown per aplikasi. |
+| **Modul UAM & Modul UAR** | **Executive Summary** | Menyediakan statistik real-time jumlah pengajuan, antrean persetujuan AO/BPO, status `Draft`/`Returned`/`Approved`, kepatuhan jadwal (belum dibuat / overdue), tipe periode (`Quarterly` / `Monthly`) per aplikasi, serta breakdown per aplikasi. |
 | **Modul UAM & Modul UAR (`Approved`)** | **Tim IT Telin (Eksternal / Manual)** | Laporan hasil akhir (CSV/Excel, rincian rekomendasi, instruksi penonaktifan/pengaktifan user aplikasi pada `iam_user_application_access`, riwayat approval, NDE) diserahkan untuk eksekusi manual perubahan hak akses di aplikasi target. |

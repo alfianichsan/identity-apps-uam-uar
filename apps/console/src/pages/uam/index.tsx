@@ -3,10 +3,6 @@ import Box from "@oxygen-ui/react/Box";
 import Button from "@oxygen-ui/react/Button";
 import Checkbox from "@oxygen-ui/react/Checkbox";
 import Chip from "@oxygen-ui/react/Chip";
-import Dialog from "@oxygen-ui/react/Dialog";
-import DialogActions from "@oxygen-ui/react/DialogActions";
-import DialogContent from "@oxygen-ui/react/DialogContent";
-import DialogTitle from "@oxygen-ui/react/DialogTitle";
 import MenuItem from "@oxygen-ui/react/MenuItem";
 import Table from "@oxygen-ui/react/Table";
 import TableBody from "@oxygen-ui/react/TableBody";
@@ -36,12 +32,11 @@ import useGetRolesList from "@wso2is/admin.roles.v2/api/use-get-roles-list";
 import { RoleAudienceTypes } from "@wso2is/admin.roles.v2/constants/role-constants";
 import { BasicRoleInterface } from "@wso2is/admin.roles.v2/models/roles";
 import { RolesInterface } from "@wso2is/core/models";
+import { Hint } from "@wso2is/react-components";
 import React, { ChangeEvent, FunctionComponent, ReactElement, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import {
-    AppUserMappingInterface,
     ApprovalEvent,
-    DirectUserActionType,
     MatrixChangeItemInterface,
     MatrixDiffStatus,
     MatrixMapping,
@@ -52,6 +47,7 @@ import {
     UAMStoreInterface,
     applyUAMAction,
     computeMatrixChanges,
+    computeSlaDueDate,
     ensureAppBaseline,
     getCellDiff,
     readUAMStore,
@@ -102,11 +98,6 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     const [ draftMatrix, setDraftMatrix ] = useState<MatrixMapping>({});
     const [ remarks, setRemarks ] = useState<string>("");
     const [ notice, setNotice ] = useState<string>("");
-    const [ userActionTarget, setUserActionTarget ] = useState<AppUserMappingInterface | null>(null);
-    const [ userActionEffectiveDate, setUserActionEffectiveDate ] = useState<string>(
-        new Date().toISOString().slice(0, 10)
-    );
-    const [ userActionReason, setUserActionReason ] = useState<string>("");
 
     const { data: applicationList, isLoading: isApplicationListLoading } = useApplicationList(
         "advancedConfigurations,templateId,clientId,issuer",
@@ -166,7 +157,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         return scimRoles.length > 0 ? scimRoles : associated;
     }, [ allowedAudience, appDetail, appId, appRolesData, isRolesLoading ]);
 
-    // FR-03 / FRS-M3-01: Filter strictly to applications configured for UAM in Tab UAM UAR
+    // Filter strictly to applications configured for UAM in Tab UAM UAR
     const configuredApps: ConfiguredUAMAppInterface[] = useMemo((): ConfiguredUAMAppInterface[] => {
         const apps: ApplicationListItemInterface[] = applicationList?.applications ?? [];
         const result: ConfiguredUAMAppInterface[] = [];
@@ -188,7 +179,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                     });
                 }
             } catch {
-                // Skip malformed localStorage entry
+                // Skip malformed entry
             }
         }
 
@@ -271,6 +262,10 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         ? getActivePeriodInfo(selectedApp.pic.uamPeriodType)
         : null;
 
+    const activePeriodSla: string = activePeriod
+        ? computeSlaDueDate(activePeriod.year, activePeriod.period)
+        : computeSlaDueDate(String(new Date().getFullYear()), `Q${Math.ceil((new Date().getMonth() + 1) / 3)}`);
+
     const hasActivePeriodRequest: boolean = Boolean(
         activePeriod &&
         appRequests.some(
@@ -317,6 +312,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const now: string = new Date().toISOString();
         const year: string = activePeriod?.year ?? String(new Date().getFullYear());
         const period: string = activePeriod?.period ?? `Q${Math.ceil((new Date().getMonth() + 1) / 3)}`;
+        const slaDueDate: string = computeSlaDueDate(year, period);
         const id: string = `UAM-${year}-${period}-${String(store.requests.length + 1).padStart(3, "0")}`;
         const baselineSnapshot: MatrixMapping = JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping;
         const proposedSnapshot: MatrixMapping = JSON.parse(JSON.stringify(draftMatrix)) as MatrixMapping;
@@ -341,17 +337,18 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             changeItems: changes,
             createdAt: now,
             currentStepOrder: submitNow ? 1 : 0,
-            dueDate: activePeriod?.dueDate,
+            dueDate: slaDueDate,
             history: [ initialEvent ],
             id,
             matrix: proposedSnapshot,
             name: requestName.trim(),
             positions: baseline.positions,
-            requestType: "MATRIX_REVIEW",
+            requestType: changes.length > 0 ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
             returnCount: 0,
             reviewPeriod: period,
             reviewYear: year,
             roles: liveRoles,
+            slaDueDate,
             status: submitNow ? "Pending" : "Draft",
             totalSteps: selectedApp.pic.aoSteps.length,
             updatedAt: now
@@ -365,70 +362,6 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         setCreatingMatrix(false);
         setRequestId(id);
         setNotice(`Request ${id} berhasil ${submitNow ? "diajukan ke AO 1" : "disimpan sebagai Draft"}.`);
-    };
-
-    const submitDirectUserStatusRequest = (): void => {
-        if (!selectedApp || !baseline || !userActionTarget || !userActionReason.trim()) {
-            return;
-        }
-        const now: string = new Date().toISOString();
-        const year: string = activePeriod?.year ?? String(new Date().getFullYear());
-        const period: string = activePeriod?.period ?? `Q${Math.ceil((new Date().getMonth() + 1) / 3)}`;
-        const actionType: DirectUserActionType = userActionTarget.status === "ACTIVE"
-            ? "DEACTIVATE_APP_USER"
-            : "ACTIVATE_APP_USER";
-        const id: string = `UAM-${year}-${period}-${String(store.requests.length + 1).padStart(3, "0")}`;
-        const created: UAMRequest = {
-            applicationId: selectedApp.id,
-            applicationName: selectedApp.name,
-            baselineMatrix: {},
-            createdAt: now,
-            currentStepOrder: 1,
-            dueDate: activePeriod?.dueDate,
-            history: [
-                {
-                    action: "Submit ke AO 1",
-                    actor: activeActor.label,
-                    actorRole: "DRAFTER_UAM",
-                    at: now,
-                    remarks: userActionReason.trim(),
-                    stepOrder: 0,
-                    to: "Pending"
-                }
-            ],
-            id,
-            matrix: {},
-            name: `${actionType === "DEACTIVATE_APP_USER" ? "Nonaktifkan" : "Aktifkan"} user `
-                + `${userActionTarget.displayName} di ${selectedApp.name}`,
-            positions: [],
-            requestType: "USER_APP_STATUS_CHANGE",
-            returnCount: 0,
-            reviewPeriod: period,
-            reviewYear: year,
-            roles: [],
-            status: "Pending",
-            totalSteps: selectedApp.pic.aoSteps.length,
-            updatedAt: now,
-            userStatusChange: {
-                action: actionType,
-                displayName: userActionTarget.displayName,
-                effectiveDate: userActionEffectiveDate,
-                handoverApplied: false,
-                reason: userActionReason.trim(),
-                targetUserId: userActionTarget.userId
-            }
-        };
-
-        persistStore((current: UAMStoreInterface): UAMStoreInterface => ({
-            ...current,
-            requests: [ created, ...current.requests ]
-        }));
-        setUserActionTarget(null);
-        setUserActionReason("");
-        setRequestId(id);
-        setNotice(
-            `Pengajuan ${id} (${actionType}) dikirim ke AO 1. Position dan Role user tidak diubah.`
-        );
     };
 
     const handleWorkflowAction = (action: "SUBMIT" | "RESUBMIT" | "APPROVE" | "RETURN"): void => {
@@ -449,7 +382,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
 
         persistStore((current: UAMStoreInterface): UAMStoreInterface => {
             const nextBaselines: Record<string, UAMAppBaselineInterface> =
-                updated.status === "Approved" && updated.requestType === "MATRIX_REVIEW" && selectedApp && baseline
+                updated.status === "Approved" && selectedApp && baseline
                     ? {
                         ...current.baselines,
                         [selectedApp.id]: {
@@ -474,51 +407,6 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                 ? `Request ${updated.id} dikembalikan dari AO ${updated.returnedFromStep} ke `
                     + `${updated.returnedToStep === 0 ? "Drafter UAM" : `AO ${updated.returnedToStep}`}.`
                 : `Status request ${updated.id} diperbarui menjadi ${updated.status}.`
-        );
-    };
-
-    /** Simulates manual IT Telin execution after Final Approved without touching Position or Role. */
-    const applyManualHandoverStatus = (): void => {
-        if (!selectedApp || !baseline || !activeRequest?.userStatusChange || activeRequest.status !== "Approved") {
-            return;
-        }
-        const change = activeRequest.userStatusChange;
-        const nextUserStatus: "ACTIVE" | "INACTIVE" = change.action === "DEACTIVATE_APP_USER" ? "INACTIVE" : "ACTIVE";
-        const now: string = new Date().toISOString();
-
-        persistStore((current: UAMStoreInterface): UAMStoreInterface => {
-            const currentBase: UAMAppBaselineInterface = ensureAppBaseline(
-                current,
-                selectedApp.id,
-                isRolesLoading || Boolean(rolesError) ? undefined : liveRoles
-            );
-            const nextUsers: AppUserMappingInterface[] = currentBase.appUsers.map(
-                (user: AppUserMappingInterface): AppUserMappingInterface =>
-                    user.userId === change.targetUserId
-                        ? {
-                            ...user,
-                            remarks: `${nextUserStatus} sesuai ${activeRequest.id} (${change.reason})`,
-                            status: nextUserStatus,
-                            updatedAt: now
-                        }
-                        : user
-            );
-
-            return {
-                baselines: {
-                    ...current.baselines,
-                    [selectedApp.id]: { ...currentBase, appUsers: nextUsers }
-                },
-                requests: current.requests.map((entry: UAMRequest): UAMRequest =>
-                    entry.id === activeRequest.id && entry.userStatusChange
-                        ? { ...entry, userStatusChange: { ...entry.userStatusChange, handoverApplied: true } }
-                        : entry
-                )
-            };
-        });
-        setNotice(
-            `Handover manual IT Telin tercatat: status ${change.displayName} di ${selectedApp.name} menjadi `
-            + `${nextUserStatus} (Position & Role tetap utuh).`
         );
     };
 
@@ -559,7 +447,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             <Table aria-label="Matriks Position x Role">
                 <TableHead>
                     <TableRow>
-                        <TableCell scope="col">Position (Sumbu Y)</TableCell>
+                        <TableCell scope="col">Position</TableCell>
                         { roles.map((role: Role): ReactElement => (
                             <TableCell key={ role.id } align="center" scope="col">
                                 { role.name }
@@ -603,7 +491,13 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                                     : undefined
                                         }
                                     >
-                                        <Box sx={ { alignItems: "center", display: "inline-flex", flexDirection: "column" } }>
+                                        <Box
+                                            sx={ {
+                                                alignItems: "center",
+                                                display: "inline-flex",
+                                                flexDirection: "column"
+                                            } }
+                                        >
                                             <Checkbox
                                                 checked={ granted }
                                                 disabled={ !editable }
@@ -646,15 +540,17 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             <Row>
                 <Box flexGrow={ 1 }>
                     <Typography variant="h3">User Access Management (UAM)</Typography>
-                    <Typography color="text.secondary" variant="body2">
-                        Matriks Position × Role, status user per aplikasi, dan persetujuan berjenjang Application Owner (AO 1..N)
-                    </Typography>
+                    <Box sx={ { mt: 0.75 } }>
+                        <Hint compact>
+                            Kelola pemetaan role per posisi jabatan dan persetujuan hak akses aplikasi.
+                        </Hint>
+                    </Box>
                 </Box>
                 { selectedApp && (
                     <TextField
                         select
                         size="small"
-                        label="Simulasi peran aktif"
+                        label="Peran aktif"
                         value={ activeActor.key }
                         onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
                             setActorKey(event.target.value);
@@ -680,15 +576,14 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             { !selectedApp ? (
                 <>
                     <Typography variant="h5" gutterBottom>
-                        Aplikasi Terkonfigurasi UAM ({ configuredApps.length })
+                        Daftar Aplikasi ({ configuredApps.length })
                     </Typography>
                     { isApplicationListLoading ? (
-                        <Typography>Memuat daftar aplikasi WSO2IS...</Typography>
+                        <Typography>Memuat daftar aplikasi...</Typography>
                     ) : configuredApps.length === 0 ? (
                         <Alert severity="info">
-                            Belum ada aplikasi yang memiliki konfigurasi UAM aktif. Buka menu{" "}
-                            <strong>Applications → Application Detail → Tab UAM UAR</strong> untuk menetapkan Drafter
-                            UAM, minimal satu Application Owner (AO), dan Set Waktu UAM terlebih dahulu.
+                            Belum ada aplikasi yang dikonfigurasi untuk UAM. Lengkapi penanggung jawab dan periode pada
+                            menu <strong>Applications → Detail Aplikasi → Tab UAM UAR</strong>.
                         </Alert>
                     ) : (
                         <Cards>
@@ -733,18 +628,18 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 }
                             } }
                         >
-                            ← { creatingMatrix || activeRequest ? "Kembali ke detail aplikasi" : "Daftar aplikasi UAM" }
+                            ← { creatingMatrix || activeRequest ? "Kembali ke riwayat UAM" : "Daftar aplikasi UAM" }
                         </Button>
                         <Box flexGrow={ 1 }>
                             <Typography variant="h5">{ selectedApp.name }</Typography>
                             <Typography variant="caption" color="text.secondary">
-                                Tipe Periode UAM: { formatPeriodType(selectedApp.pic.uamPeriodType) }
+                                Periode Baku: { formatPeriodType(selectedApp.pic.uamPeriodType) } · Batas Pelaporan SLA:{ " " }
+                                { activePeriodSla }
                             </Typography>
                         </Box>
                         <Chip label={ `${selectedApp.pic.aoSteps.length} Tahap AO` } />
                     </Row>
 
-                    { /* FR-05 / FRS-M3-02: Alert severity="info" berbasis kalender berjalan (Quarterly / Monthly) */ }
                     { activePeriod && !hasActivePeriodRequest && (
                         <Alert
                             severity="info"
@@ -763,117 +658,120 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                         >
                             Belum ada pengajuan UAM untuk aplikasi <strong>{ selectedApp.name }</strong> pada{ " " }
                             { activePeriod.periodType === "QUARTERLY" ? "kuartal berjalan" : "bulan berjalan" }{ " " }
-                            <strong>{ activePeriod.label }</strong>.
+                            <strong>{ activePeriod.label }</strong> (SLA pelaporan: <strong>{ activePeriodSla }</strong>
+                            ).
                         </Alert>
                     ) }
 
-                    { !creatingMatrix && !activeRequest && baseline && (
-                        <>
-                            { /* FR-04 / FRS-M3-03: Tabel Matriks X-Y Position x Role */ }
-                            <Panel data-componentid="uam-position-role-matrix">
-                                <Row className="mb-4">
-                                    <Box flexGrow={ 1 }>
-                                        <Typography variant="h5">Matriks X-Y: Position × Role</Typography>
-                                        <Typography variant="body2" color="text.secondary">
-                                            Sumbu Y = Position (HRIS), Sumbu X = Application Roles (WSO2IS).
-                                        </Typography>
-                                    </Box>
-                                    { activeActor.role === "DRAFTER_UAM" && (
-                                        <Button
-                                            variant="contained"
-                                            disabled={ isRolesLoading || liveRoles.length === 0 }
-                                            onClick={ openCreateMatrix }
-                                        >
-                                            Buat Request Matriks UAM
-                                        </Button>
-                                    ) }
-                                </Row>
-                                { isRolesLoading ? (
-                                    <Typography color="text.secondary" data-componentid="uam-roles-loading">
-                                        Memuat daftar Application Roles dari WSO2IS...
+                    { /* Tampilan awal detail aplikasi UAM: HANYA Tabel History UAM */ }
+                    { !creatingMatrix && !activeRequest && (
+                        <Panel data-componentid="uam-history-panel">
+                            <Row className="mb-3">
+                                <Box flexGrow={ 1 }>
+                                    <Typography variant="h5">
+                                        Riwayat Pengajuan UAM ({ appRequests.length })
                                     </Typography>
-                                ) : rolesError ? (
-                                    <Alert severity="error" data-componentid="uam-roles-error">
-                                        Gagal memuat daftar Role aplikasi dari WSO2IS. Periksa sesi login atau hak akses
-                                        API Roles.
-                                    </Alert>
-                                ) : liveRoles.length === 0 ? (
-                                    <Alert severity="warning" data-componentid="uam-empty-roles-alert">
-                                        Aplikasi <strong>{ selectedApp.name }</strong> belum memiliki Role di WSO2IS.
-                                        Buat atau asosiasikan Role pada menu{ " " }
-                                        <strong>Applications → Detail Aplikasi → Tab Roles</strong> terlebih dahulu.
-                                    </Alert>
-                                ) : (
-                                    renderMatrixTable(liveRoles, baseline.positions, baseline.matrix, false)
+                                    <Box sx={ { mt: 0.5 } }>
+                                        <Hint compact>
+                                            Pilih pengajuan untuk melihat detail matriks Position × Role, atau buat
+                                            pengajuan baru.
+                                        </Hint>
+                                    </Box>
+                                </Box>
+                                { activeActor.role === "DRAFTER_UAM" && (
+                                    <Button
+                                        variant="contained"
+                                        disabled={ isRolesLoading || liveRoles.length === 0 }
+                                        onClick={ openCreateMatrix }
+                                    >
+                                        Buat Request UAM
+                                    </Button>
                                 ) }
-                            </Panel>
+                            </Row>
 
-                            { /* FR-06 / FRS-M3-04: Direct User <-> Application Mapping & Direct Deactivation */ }
-                            <Panel data-componentid="uam-direct-app-users">
-                                <Typography variant="h5" gutterBottom>
-                                    Daftar User Aplikasi (Direct User ↔ Application)
+                            { isRolesLoading && (
+                                <Typography color="text.secondary" sx={ { mb: 2 } } data-componentid="uam-roles-loading">
+                                    Memuat daftar role aplikasi...
                                 </Typography>
-                                <Typography variant="body2" color="text.secondary" sx={ { mb: 2 } }>
-                                    Penonaktifan/pengaktifan user di sini hanya memengaruhi status akses pada aplikasi{ " " }
-                                    <strong>{ selectedApp.name }</strong> tanpa mengubah Position maupun Role user.
+                            ) }
+
+                            { Boolean(rolesError) && (
+                                <Alert severity="error" sx={ { mb: 2 } } data-componentid="uam-roles-error">
+                                    Gagal memuat daftar role aplikasi. Silakan coba muat ulang halaman.
+                                </Alert>
+                            ) }
+
+                            { !isRolesLoading && !rolesError && liveRoles.length === 0 && (
+                                <Alert severity="warning" sx={ { mb: 2 } } data-componentid="uam-empty-roles-alert">
+                                    Aplikasi <strong>{ selectedApp.name }</strong> belum memiliki role. Tambahkan atau
+                                    asosiasikan role pada menu{ " " }
+                                    <strong>Applications → Detail Aplikasi → Tab Roles</strong> sebelum membuat request
+                                    UAM.
+                                </Alert>
+                            ) }
+
+                            { appRequests.length === 0 ? (
+                                <Typography color="text.secondary">
+                                    Belum ada riwayat pengajuan UAM untuk aplikasi ini.
                                 </Typography>
+                            ) : (
                                 <TableContainer>
-                                    <Table aria-label="Daftar user aplikasi UAM">
+                                    <Table aria-label="Riwayat pengajuan UAM">
                                         <TableHead>
                                             <TableRow>
-                                                <TableCell>Pengguna</TableCell>
-                                                <TableCell>Position (Utuh)</TableCell>
-                                                <TableCell>Role Aplikasi (Utuh)</TableCell>
-                                                <TableCell>Status di Aplikasi</TableCell>
+                                                <TableCell>Request</TableCell>
+                                                <TableCell>Periode</TableCell>
+                                                <TableCell>SLA Pelaporan</TableCell>
+                                                <TableCell>Tahap Approval</TableCell>
+                                                <TableCell>Status</TableCell>
                                                 <TableCell>Aksi</TableCell>
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
-                                            { baseline.appUsers.map((user: AppUserMappingInterface): ReactElement => (
-                                                <TableRow key={ user.userId }>
+                                            { appRequests.map((entry: UAMRequest): ReactElement => (
+                                                <TableRow key={ entry.id }>
                                                     <TableCell>
-                                                        <Typography fontWeight={ 600 }>{ user.displayName }</Typography>
+                                                        <Typography fontWeight={ 600 }>{ entry.id }</Typography>
                                                         <Typography variant="caption" color="text.secondary">
-                                                            NIK { user.nik } · { user.email }
+                                                            { entry.name }
                                                         </Typography>
                                                     </TableCell>
                                                     <TableCell>
-                                                        { user.positionName }
-                                                        <Typography variant="caption" display="block" color="text.secondary">
-                                                            { user.positionCode }
-                                                        </Typography>
+                                                        { entry.reviewPeriod } { entry.reviewYear }
                                                     </TableCell>
+                                                    <TableCell>{ entry.slaDueDate }</TableCell>
                                                     <TableCell>
-                                                        { user.roleIds.length === 0
-                                                            ? "—"
-                                                            : user.roleIds
-                                                                .map((rid: string): string =>
-                                                                    liveRoles.find((r: Role) => r.id === rid)?.name
-                                                                    || baseline.roles.find((r: Role) => r.id === rid)?.name
-                                                                    || rid
-                                                                )
-                                                                .join(", ") }
+                                                        { entry.status === "Approved"
+                                                            ? "Final Approved"
+                                                            : entry.currentStepOrder === 0
+                                                                ? "Drafter UAM"
+                                                                : `AO ${entry.currentStepOrder} / ${entry.totalSteps}` }
+                                                        { entry.returnedFromStep !== undefined && (
+                                                            <Typography
+                                                                variant="caption"
+                                                                color="error"
+                                                                display="block"
+                                                            >
+                                                                Return: AO { entry.returnedFromStep } →{ " " }
+                                                                { entry.returnedToStep === 0
+                                                                    ? "Drafter UAM"
+                                                                    : `AO ${entry.returnedToStep}` }
+                                                            </Typography>
+                                                        ) }
                                                     </TableCell>
                                                     <TableCell>
                                                         <Chip
                                                             size="small"
-                                                            color={ user.status === "ACTIVE" ? "success" : "default" }
-                                                            label={ user.status }
+                                                            color={ statusChipColor(entry.status) }
+                                                            label={ entry.status }
                                                         />
                                                     </TableCell>
                                                     <TableCell>
                                                         <Button
                                                             size="small"
-                                                            variant="outlined"
-                                                            disabled={ activeActor.role !== "DRAFTER_UAM" }
-                                                            onClick={ (): void => {
-                                                                setUserActionTarget(user);
-                                                                setUserActionReason("");
-                                                            } }
+                                                            onClick={ (): void => setRequestId(entry.id) }
                                                         >
-                                                            { user.status === "ACTIVE"
-                                                                ? "Ajukan Nonaktifkan"
-                                                                : "Ajukan Aktifkan" }
+                                                            Lihat detail
                                                         </Button>
                                                     </TableCell>
                                                 </TableRow>
@@ -881,105 +779,43 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         </TableBody>
                                     </Table>
                                 </TableContainer>
-                            </Panel>
-
-                            { /* Daftar Request UAM */ }
-                            <Panel>
-                                <Typography variant="h5" gutterBottom>
-                                    Daftar Request UAM ({ appRequests.length })
-                                </Typography>
-                                { appRequests.length === 0 ? (
-                                    <Typography color="text.secondary">
-                                        Belum ada request UAM untuk aplikasi ini.
-                                    </Typography>
-                                ) : (
-                                    <TableContainer>
-                                        <Table aria-label="Daftar request UAM">
-                                            <TableHead>
-                                                <TableRow>
-                                                    <TableCell>Request</TableCell>
-                                                    <TableCell>Tipe</TableCell>
-                                                    <TableCell>Periode</TableCell>
-                                                    <TableCell>Posisi Step</TableCell>
-                                                    <TableCell>Status</TableCell>
-                                                    <TableCell>Aksi</TableCell>
-                                                </TableRow>
-                                            </TableHead>
-                                            <TableBody>
-                                                { appRequests.map((entry: UAMRequest): ReactElement => (
-                                                    <TableRow key={ entry.id }>
-                                                        <TableCell>
-                                                            <Typography fontWeight={ 600 }>{ entry.id }</Typography>
-                                                            <Typography variant="caption" color="text.secondary">
-                                                                { entry.name }
-                                                            </Typography>
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Chip size="small" variant="outlined" label={ entry.requestType } />
-                                                        </TableCell>
-                                                        <TableCell>{ entry.reviewPeriod } { entry.reviewYear }</TableCell>
-                                                        <TableCell>
-                                                            { entry.status === "Approved"
-                                                                ? "Final Approved"
-                                                                : entry.currentStepOrder === 0
-                                                                    ? "Drafter UAM"
-                                                                    : `AO ${entry.currentStepOrder} / ${entry.totalSteps}` }
-                                                            { entry.returnedFromStep !== undefined && (
-                                                                <Typography variant="caption" color="error" display="block">
-                                                                    Return: AO { entry.returnedFromStep } →{ " " }
-                                                                    { entry.returnedToStep === 0
-                                                                        ? "Drafter UAM"
-                                                                        : `AO ${entry.returnedToStep}` }
-                                                                </Typography>
-                                                            ) }
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Chip
-                                                                size="small"
-                                                                color={ statusChipColor(entry.status) }
-                                                                label={ entry.status }
-                                                            />
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Button size="small" onClick={ (): void => setRequestId(entry.id) }>
-                                                                Lihat detail
-                                                            </Button>
-                                                        </TableCell>
-                                                    </TableRow>
-                                                )) }
-                                            </TableBody>
-                                        </Table>
-                                    </TableContainer>
-                                ) }
-                            </Panel>
-                        </>
+                            ) }
+                        </Panel>
                     ) }
 
+                    { /* Form Buat Request UAM: Matriks Position x Role dirender di sini */ }
                     { creatingMatrix && baseline && (
-                        <Panel>
-                            <Typography variant="h5" gutterBottom>Buat Request Matriks UAM</Typography>
-                            <TextField
-                                fullWidth
-                                required
-                                margin="normal"
-                                label="Nama request"
-                                value={ requestName }
-                                onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                    setRequestName(event.target.value)
-                                }
-                            />
-                            <Box sx={ { my: 2 } }>
-                                <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
-                                    Centang atau hapus centang pada sel matriks untuk mengatur hak akses Role bagi setiap
-                                    Position:
+                        <Panel data-componentid="uam-create-request-panel">
+                            <Typography variant="h5" gutterBottom>Buat Request UAM</Typography>
+                            <Box sx={ { maxWidth: 560, mt: 1 } }>
+                                <TextField
+                                    fullWidth
+                                    required
+                                    label="Nama request"
+                                    value={ requestName }
+                                    onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
+                                        setRequestName(event.target.value)
+                                    }
+                                />
+                            </Box>
+                            <Box sx={ { my: 2.5 } }>
+                                <Typography variant="subtitle1" fontWeight={ 600 } sx={ { mb: 0.5 } }>
+                                    Matriks Position × Role
                                 </Typography>
+                                <Box sx={ { mb: 1.5 } }>
+                                    <Hint compact>
+                                        Centang atau hapus centang pada setiap sel untuk menentukan role yang diberikan
+                                        pada masing-masing posisi. SLA pelaporan jatuh pada { activePeriodSla }.
+                                    </Hint>
+                                </Box>
                                 <Row className="mb-2">
                                     <Chip
                                         size="small"
                                         color="success"
                                         variant="outlined"
                                         label={ `Ditambahkan: ${
-                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "GRANT").length
+                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "GRANT")
+                                                .length
                                         }` }
                                     />
                                     <Chip
@@ -987,7 +823,8 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         color="error"
                                         variant="outlined"
                                         label={ `Dicabut: ${
-                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "REVOKE").length
+                                            draftChanges.filter((c: MatrixChangeItemInterface) => c.action === "REVOKE")
+                                                .length
                                         }` }
                                     />
                                 </Row>
@@ -1012,6 +849,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                         </Panel>
                     ) }
 
+                    { /* Detail Request UAM: Snapshot Matriks & Persetujuan AO 1..N */ }
                     { activeRequest && (
                         <>
                             <Panel>
@@ -1020,7 +858,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         <Typography variant="h5">{ activeRequest.id }</Typography>
                                         <Typography variant="body2" color="text.secondary">
                                             { activeRequest.name } · Periode { activeRequest.reviewPeriod }{ " " }
-                                            { activeRequest.reviewYear }
+                                            { activeRequest.reviewYear } · SLA: { activeRequest.slaDueDate }
                                         </Typography>
                                     </Box>
                                     <Chip
@@ -1034,7 +872,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                         })` }
                                     />
                                     <Button variant="outlined" onClick={ (): void => downloadCsv(activeRequest) }>
-                                        Download CSV (Handover IT Telin)
+                                        Download CSV
                                     </Button>
                                 </Row>
                                 { activeRequest.returnedFromStep !== undefined && (
@@ -1050,81 +888,49 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 ) }
                             </Panel>
 
-                            { activeRequest.requestType === "USER_APP_STATUS_CHANGE" && activeRequest.userStatusChange ? (
-                                <Panel>
-                                    <Typography variant="h5" gutterBottom>
-                                        Detail Direct User ↔ Application Status Change
-                                    </Typography>
-                                    <Typography>
-                                        Target User: <strong>{ activeRequest.userStatusChange.displayName }</strong> ({ activeRequest.userStatusChange.targetUserId })
-                                    </Typography>
-                                    <Typography>
-                                        Aksi: <strong>{ activeRequest.userStatusChange.action }</strong> · Effective Date:{ " " }
-                                        <strong>{ activeRequest.userStatusChange.effectiveDate }</strong>
-                                    </Typography>
-                                    <Typography>Alasan: { activeRequest.userStatusChange.reason }</Typography>
-                                    <Typography variant="caption" color="text.secondary" display="block" sx={ { mt: 1 } }>
-                                        Jaminan isolasi: position_code = NULL & wso2_role_id = NULL (Position dan Role user tetap utuh).
-                                    </Typography>
-                                    { activeRequest.status === "Approved" && !activeRequest.userStatusChange.handoverApplied && (
-                                        <Box sx={ { mt: 2 } }>
-                                            <Button variant="contained" onClick={ applyManualHandoverStatus }>
-                                                Catat Eksekusi Manual IT Telin (Terapkan Status di Aplikasi)
-                                            </Button>
-                                        </Box>
-                                    ) }
-                                    { activeRequest.userStatusChange.handoverApplied && (
-                                        <Alert severity="info" sx={ { mt: 2 } }>
-                                            Status user di aplikasi sudah diperbarui (simulasi eksekusi manual IT Telin) dan
-                                            akan terbaca pada siklus UAR berikutnya.
-                                        </Alert>
-                                    ) }
-                                </Panel>
-                            ) : (
-                                <Panel>
-                                    <Typography variant="h5" gutterBottom>Snapshot Matriks Position × Role</Typography>
-                                    { (() => {
-                                        const changes: MatrixChangeItemInterface[] = activeRequest.changeItems
-                                            ?? computeMatrixChanges(
-                                                activeRequest.positions,
-                                                activeRequest.roles,
-                                                activeRequest.baselineMatrix,
-                                                activeRequest.matrix
-                                            );
-
-                                        return changes.length > 0 ? (
-                                            <Box sx={ { mb: 2 } }>
-                                                <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
-                                                    Ringkasan perubahan hak akses terhadap baseline ({ changes.length }):
-                                                </Typography>
-                                                <Box sx={ { display: "flex", flexWrap: "wrap", gap: 1 } }>
-                                                    { changes.map((item: MatrixChangeItemInterface): ReactElement => (
-                                                        <Chip
-                                                            key={ `${item.positionId}-${item.roleId}` }
-                                                            size="small"
-                                                            color={ item.action === "GRANT" ? "success" : "error" }
-                                                            label={ `${
-                                                                item.action === "GRANT" ? "+ Ditambahkan" : "− Dicabut"
-                                                            }: ${item.positionName} → ${item.roleName}` }
-                                                        />
-                                                    )) }
-                                                </Box>
-                                            </Box>
-                                        ) : (
-                                            <Typography variant="body2" color="text.secondary" sx={ { mb: 2 } }>
-                                                Konfirmasi baseline matriks (tidak ada penambahan/pencabutan role).
-                                            </Typography>
+                            <Panel data-componentid="uam-request-matrix-snapshot">
+                                <Typography variant="h5" gutterBottom>Matriks Position × Role</Typography>
+                                { (() => {
+                                    const changes: MatrixChangeItemInterface[] = activeRequest.changeItems
+                                        ?? computeMatrixChanges(
+                                            activeRequest.positions,
+                                            activeRequest.roles,
+                                            activeRequest.baselineMatrix,
+                                            activeRequest.matrix
                                         );
-                                    })() }
-                                    { renderMatrixTable(
-                                        activeRequest.roles,
-                                        activeRequest.positions,
-                                        activeRequest.matrix,
-                                        false,
-                                        activeRequest.baselineMatrix
-                                    ) }
-                                </Panel>
-                            ) }
+
+                                    return changes.length > 0 ? (
+                                        <Box sx={ { mb: 2 } }>
+                                            <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
+                                                Ringkasan perubahan hak akses terhadap baseline ({ changes.length }):
+                                            </Typography>
+                                            <Box sx={ { display: "flex", flexWrap: "wrap", gap: 1 } }>
+                                                { changes.map((item: MatrixChangeItemInterface): ReactElement => (
+                                                    <Chip
+                                                        key={ `${item.positionId}-${item.roleId}` }
+                                                        size="small"
+                                                        color={ item.action === "GRANT" ? "success" : "error" }
+                                                        label={ `${
+                                                            item.action === "GRANT" ? "+ Ditambahkan" : "− Dicabut"
+                                                        }: ${item.positionName} → ${item.roleName}` }
+                                                    />
+                                                )) }
+                                            </Box>
+                                        </Box>
+                                    ) : (
+                                        <Typography variant="body2" color="text.secondary" sx={ { mb: 2 } }>
+                                            Konfirmasi baseline matriks (tidak ada penambahan atau pencabutan role).
+                                        </Typography>
+                                    );
+                                })() }
+                                { renderMatrixTable(
+                                    activeRequest.roles,
+                                    activeRequest.positions,
+                                    activeRequest.matrix,
+                                    false,
+                                    activeRequest.baselineMatrix
+                                ) }
+                            </Panel>
 
                             { canDrafterResubmit && (
                                 <Panel>
@@ -1146,7 +952,9 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                                 )
                                             }
                                         >
-                                            { activeRequest.status === "Returned" ? "Resubmit ke AO 1" : "Submit ke AO 1" }
+                                            { activeRequest.status === "Returned"
+                                                ? "Resubmit ke AO 1"
+                                                : "Submit ke AO 1" }
                                         </Button>
                                     </Row>
                                 </Panel>
@@ -1172,7 +980,10 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                             disabled={ !remarks.trim() }
                                             onClick={ (): void => handleWorkflowAction("RETURN") }
                                         >
-                                            Return ke { activeActor.step === 1 ? "Drafter UAM" : `AO ${activeActor.step - 1}` }
+                                            Return ke{ " " }
+                                            { activeActor.step === 1
+                                                ? "Drafter UAM"
+                                                : `AO ${activeActor.step - 1}` }
                                         </Button>
                                         <Button
                                             variant="contained"
@@ -1192,7 +1003,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                     <Table aria-label="Riwayat approval UAM">
                                         <TableHead>
                                             <TableRow>
-                                                <TableCell>Waktu (WIB)</TableCell>
+                                                <TableCell>Waktu</TableCell>
                                                 <TableCell>Pelaksana</TableCell>
                                                 <TableCell>Aksi</TableCell>
                                                 <TableCell>Perubahan Status</TableCell>
@@ -1200,17 +1011,19 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
-                                            { activeRequest.history.map((event: ApprovalEvent, idx: number): ReactElement => (
-                                                <TableRow key={ `${event.at}-${idx}` }>
-                                                    <TableCell>{ approvalTime.format(new Date(event.at)) }</TableCell>
-                                                    <TableCell>{ event.actor }</TableCell>
-                                                    <TableCell>{ event.action }</TableCell>
-                                                    <TableCell>
-                                                        { event.from ? `${event.from} → ${event.to}` : event.to }
-                                                    </TableCell>
-                                                    <TableCell>{ event.remarks || "—" }</TableCell>
-                                                </TableRow>
-                                            )) }
+                                            { activeRequest.history.map(
+                                                (event: ApprovalEvent, idx: number): ReactElement => (
+                                                    <TableRow key={ `${event.at}-${idx}` }>
+                                                        <TableCell>{ approvalTime.format(new Date(event.at)) }</TableCell>
+                                                        <TableCell>{ event.actor }</TableCell>
+                                                        <TableCell>{ event.action }</TableCell>
+                                                        <TableCell>
+                                                            { event.from ? `${event.from} → ${event.to}` : event.to }
+                                                        </TableCell>
+                                                        <TableCell>{ event.remarks || "—" }</TableCell>
+                                                    </TableRow>
+                                                )
+                                            ) }
                                         </TableBody>
                                     </Table>
                                 </TableContainer>
@@ -1219,60 +1032,6 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                     ) }
                 </>
             ) }
-
-            { /* Modal Direct User Deactivation / Activation (FR-06) */ }
-            <Dialog
-                open={ Boolean(userActionTarget) }
-                onClose={ (): void => setUserActionTarget(null) }
-                fullWidth
-                maxWidth="sm"
-            >
-                <DialogTitle>
-                    { userActionTarget?.status === "ACTIVE"
-                        ? "Ajukan Penonaktifan User di Aplikasi"
-                        : "Ajukan Pengaktifan User di Aplikasi" }
-                </DialogTitle>
-                <DialogContent>
-                    <Alert severity="info" sx={ { mb: 2 } }>
-                        Aksi ini hanya mengubah status akses langsung <strong>User ↔ Aplikasi</strong> pada{ " " }
-                        <strong>{ selectedApp?.name }</strong>. Data <strong>Position</strong> dan <strong>Role</strong>{ " " }
-                        milik <strong>{ userActionTarget?.displayName }</strong> tidak akan dihapus atau diubah.
-                    </Alert>
-                    <TextField
-                        fullWidth
-                        type="date"
-                        margin="normal"
-                        label="Tanggal Efektif"
-                        InputLabelProps={ { shrink: true } }
-                        value={ userActionEffectiveDate }
-                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                            setUserActionEffectiveDate(event.target.value)
-                        }
-                    />
-                    <TextField
-                        fullWidth
-                        required
-                        multiline
-                        minRows={ 2 }
-                        margin="normal"
-                        label="Alasan Penonaktifan / Pengaktifan"
-                        value={ userActionReason }
-                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                            setUserActionReason(event.target.value)
-                        }
-                    />
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={ (): void => setUserActionTarget(null) }>Batal</Button>
-                    <Button
-                        variant="contained"
-                        disabled={ !userActionReason.trim() }
-                        onClick={ submitDirectUserStatusRequest }
-                    >
-                        Submit ke AO 1
-                    </Button>
-                </DialogActions>
-            </Dialog>
         </Content>
     );
 };

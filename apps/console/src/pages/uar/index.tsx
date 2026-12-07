@@ -17,6 +17,7 @@ import TableRow from "@oxygen-ui/react/TableRow";
 import TextField from "@oxygen-ui/react/TextField";
 import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
+import { useGetApplication } from "@wso2is/admin.applications.v1/api/use-get-application";
 import {
     ActivePeriodInfoInterface,
     ApprovalStep,
@@ -31,22 +32,30 @@ import {
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { ApplicationListItemInterface } from "@wso2is/admin.applications.v1/models/application";
 import { AppState } from "@wso2is/admin.core.v1/store";
-import { IdentifiableComponentInterface } from "@wso2is/core/models";
+import useGetRolesList from "@wso2is/admin.roles.v2/api/use-get-roles-list";
+import { RoleAudienceTypes } from "@wso2is/admin.roles.v2/constants/role-constants";
+import { BasicRoleInterface } from "@wso2is/admin.roles.v2/models/roles";
+import { IdentifiableComponentInterface, RolesInterface } from "@wso2is/core/models";
+import { Hint } from "@wso2is/react-components";
 import React, { ChangeEvent, FunctionComponent, ReactElement, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
+import { Role, computeSlaDueDate } from "../uam/model";
 import {
     AccessItemInterface,
+    GeneralVariableLoVInterface,
     HistoryInterface,
     ItemStatus,
-    RECOMMENDATION_OPTIONS,
-    Recommendation,
     ReviewRequestInterface,
     UARStoreInterface,
     applyUARAction,
+    getFollowUpActionSpec,
+    getUarFollowUpActionLoV,
     populateItemsFromUAM,
     readUARStore,
     requestStatus,
+    resolveFollowUpActionCode,
     uarCampaignCsv,
+    validateUARItemForSubmit,
     writeUARStore
 } from "./model";
 import { Cards, Content, Panel, Row } from "./styles";
@@ -54,7 +63,6 @@ import { Cards, Content, Panel, Row } from "./styles";
 interface ConfiguredUARAppInterface {
     id: string;
     name: string;
-    description: string;
     pic: PICAssignment;
 }
 
@@ -65,13 +73,15 @@ interface ActorOptionInterface {
     step: number;
 }
 
-const statusColor = (status: ItemStatus): "default" | "warning" | "success" | "error" =>
+const PAGE_SIZE: number = 10;
+
+const statusColor = (status: ItemStatus): "default" | "warning" | "error" | "success" =>
     status === "Approved"
         ? "success"
-        : status === "Pending"
-            ? "warning"
-            : status === "Returned"
-                ? "error"
+        : status === "Returned"
+            ? "error"
+            : status === "Pending"
+                ? "warning"
                 : "default";
 
 const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElement => {
@@ -83,12 +93,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     const [ actorKey, setActorKey ] = useState<string>("DRAFTER:0");
     const [ requestId, setRequestId ] = useState<string>("");
     const [ search, setSearch ] = useState<string>("");
-    const [ filter, setFilter ] = useState<string>("All");
-    const [ page, setPage ] = useState<number>(0);
     const [ userSearch, setUserSearch ] = useState<string>("");
     const [ accountFilter, setAccountFilter ] = useState<string>("All");
+    const [ page, setPage ] = useState<number>(0);
     const [ selected, setSelected ] = useState<string[]>([]);
-    const [ actionModal, setActionModal ] = useState<"SUBMIT" | "APPROVE" | "RETURN" | "">("");
+    const [ actionModal, setActionModal ] = useState<"" | "SUBMIT" | "APPROVE" | "RETURN">("");
     const [ remarks, setRemarks ] = useState<string>("");
     const [ message, setMessage ] = useState<string>("");
 
@@ -101,7 +110,42 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         true
     );
 
-    // FR-03 / FRS-M4-01: Filter strictly to applications configured for UAR in Tab UAM UAR
+    const { data: appDetail, isLoading: isAppDetailLoading } = useGetApplication(appId, Boolean(appId));
+    const allowedAudience: RoleAudienceTypes =
+        appDetail?.associatedRoles?.allowedAudience ?? RoleAudienceTypes.APPLICATION;
+    const shouldFetchAppRoles: boolean =
+        Boolean(appId) && !isAppDetailLoading && allowedAudience === RoleAudienceTypes.APPLICATION;
+    const { data: appRolesData } = useGetRolesList(
+        100,
+        1,
+        appId ? `audience.value eq ${appId}` : undefined,
+        "users,groups,permissions,associatedApplications",
+        shouldFetchAppRoles
+    );
+
+    const liveRoles: Role[] = useMemo((): Role[] => {
+        if (!appId) {
+            return [];
+        }
+        const associated: Role[] = (appDetail?.associatedRoles?.roles ?? [])
+            .filter((role: BasicRoleInterface): boolean => Boolean(role.id))
+            .map((role: BasicRoleInterface): Role => ({ id: role.id, name: role.name || role.id }));
+
+        if (allowedAudience === RoleAudienceTypes.ORGANIZATION) {
+            return associated;
+        }
+        const scimRoles: Role[] = (appRolesData?.Resources ?? [])
+            .filter((role: RolesInterface): boolean => Boolean(role.id) && Boolean(role.displayName))
+            .map((role: RolesInterface): Role => ({ id: role.id, name: role.displayName }));
+
+        return scimRoles.length > 0 ? scimRoles : associated;
+    }, [ allowedAudience, appDetail, appId, appRolesData ]);
+
+    const followUpOptions: GeneralVariableLoVInterface[] = useMemo(
+        (): GeneralVariableLoVInterface[] => getUarFollowUpActionLoV(),
+        []
+    );
+
     const configuredApps: ConfiguredUARAppInterface[] = useMemo((): ConfiguredUARAppInterface[] => {
         const apps: ApplicationListItemInterface[] = applicationList?.applications ?? [];
         const result: ConfiguredUARAppInterface[] = [];
@@ -115,15 +159,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                 const pic: PICAssignment = readPICAssignment(window.localStorage.getItem(key));
 
                 if (isUARConfigured(pic)) {
-                    result.push({
-                        description: item.description ?? "",
-                        id: item.id,
-                        name: item.name,
-                        pic
-                    });
+                    result.push({ id: item.id, name: item.name, pic });
                 }
             } catch {
-                // Skip malformed entry
+                // Skip invalid entry
             }
         }
 
@@ -182,6 +221,13 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         ? getActivePeriodInfo(selectedApp.pic.uarPeriodType)
         : null;
 
+    const activePeriodSla: string = activePeriod
+        ? computeSlaDueDate(activePeriod.year, activePeriod.period)
+        : computeSlaDueDate(
+            String(new Date().getFullYear()),
+            String(new Date().getMonth() + 1).padStart(2, "0")
+        );
+
     const hasActivePeriodCampaign: boolean = Boolean(
         activePeriod &&
         appRequests.some(
@@ -202,6 +248,16 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         request.items.every((item: AccessItemInterface): boolean => item.currentBpoStep === 0)
     );
 
+    const roleCountByUser: Record<string, number> = useMemo((): Record<string, number> => {
+        const counts: Record<string, number> = {};
+
+        for (const item of request?.items ?? []) {
+            counts[item.targetUserId] = (counts[item.targetUserId] ?? 0) + 1;
+        }
+
+        return counts;
+    }, [ request?.items ]);
+
     const filteredItems: AccessItemInterface[] = request?.items.filter((item: AccessItemInterface): boolean =>
         `${item.user} ${item.email} ${item.role} ${item.unit} ${item.nik}`
             .toLowerCase()
@@ -209,7 +265,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         (accountFilter === "All" || item.status === accountFilter)
     ) ?? [];
 
-    const visibleItems: AccessItemInterface[] = filteredItems.slice(page * 5, page * 5 + 5);
+    const visibleItems: AccessItemInterface[] = filteredItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
     const updateCampaign = (next: ReviewRequestInterface): void => {
         persistStore((current: UARStoreInterface): UARStoreInterface => ({
@@ -225,13 +281,14 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         }
         const now: string = new Date().toISOString();
         const year: string = activePeriod?.year ?? String(new Date().getFullYear());
-        const period: string = activePeriod?.period ?? `Q${Math.ceil((new Date().getMonth() + 1) / 3)}`;
+        const period: string = activePeriod?.period ?? String(new Date().getMonth() + 1).padStart(2, "0");
+        const slaDueDate: string = computeSlaDueDate(year, period);
         const id: string = `UAR-${year}-${period}-${String(store.campaigns.length + 1).padStart(3, "0")}`;
         const created: ReviewRequestInterface = {
             application: selectedApp.id,
             applicationName: selectedApp.name,
             createdAt: now,
-            due: activePeriod?.dueDate ?? "",
+            due: slaDueDate,
             history: [],
             id,
             items: [],
@@ -239,6 +296,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
             nde: "",
             period,
             returnCount: 0,
+            slaDueDate,
             totalBpoSteps: selectedApp.pic.bpoSteps.length,
             updatedAt: now,
             year
@@ -250,28 +308,23 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         setRequestId(id);
         setSelected([]);
         setPage(0);
-        setUserSearch("");
-        setAccountFilter("All");
-        setMessage("");
+        setMessage(`Campaign ${id} dibuat. Klik "Populate Baseline dari UAM" untuk memuat daftar akses.`);
     };
 
-    const patchItem = (id: string, change: Partial<AccessItemInterface>): void => {
-        if (!request || activeActor.role !== "DRAFTER_UAR") {
+    const patchItem = (id: string, patch: Partial<AccessItemInterface>): void => {
+        if (!request) {
             return;
         }
         updateCampaign({
             ...request,
             items: request.items.map((item: AccessItemInterface): AccessItemInterface =>
-                item.id === id && item.currentBpoStep === 0 && (item.status === "Draft" || item.status === "Returned")
-                    ? { ...item, ...change }
-                    : item
-            ),
-            updatedAt: new Date().toISOString()
+                item.id === id ? { ...item, ...patch } : item
+            )
         });
     };
 
     const confirmAction = (): void => {
-        if (!request || !actionModal) {
+        if (!request || !actionModal || !selected.length) {
             return;
         }
         if (actionModal === "SUBMIT" && (!request.name.trim() || !request.period.trim() || !request.year.trim())) {
@@ -279,15 +332,23 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
 
             return;
         }
-        const targets: AccessItemInterface[] = eligible.filter((item: AccessItemInterface): boolean =>
-            selected.includes(item.id)
-        );
+        if (actionModal === "SUBMIT") {
+            for (const item of request.items) {
+                if (!selected.includes(item.id)) {
+                    continue;
+                }
+                const err: string | null = validateUARItemForSubmit(item, request.nde);
 
-        if (!targets.length || (actionModal === "RETURN" && !remarks.trim())) {
-            return;
+                if (err) {
+                    setMessage(err);
+                    setActionModal("");
+
+                    return;
+                }
+            }
         }
-        if (actionModal === "SUBMIT" && targets.some((item: AccessItemInterface): boolean => !item.justification.trim())) {
-            setMessage("Lengkapi justifikasi seluruh item yang dipilih.");
+        if (actionModal === "RETURN" && !remarks.trim()) {
+            setMessage("Catatan alasan wajib diisi saat Return.");
 
             return;
         }
@@ -297,19 +358,22 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
             actorName: activeActor.label,
             actorRole: activeActor.role,
             actorStep: activeActor.step,
-            itemIds: targets.map((item: AccessItemInterface): string => item.id),
+            itemIds: selected,
             remarks
         });
 
         updateCampaign(updated);
         setSelected([]);
-        setActionModal("");
         setRemarks("");
+        setActionModal("");
         setMessage(
             actionModal === "RETURN"
-                ? `${targets.length} item dikembalikan dari BPO ${activeActor.step} ke `
-                    + `${activeActor.step === 1 ? "Drafter UAR" : `BPO ${activeActor.step - 1}`}.`
-                : `${actionModal} berhasil untuk ${targets.length} item.`
+                ? `${selected.length} item dikembalikan ke ${
+                    activeActor.step === 1 ? "Drafter UAR" : `BPO ${activeActor.step - 1}`
+                }.`
+                : actionModal === "APPROVE"
+                    ? `${selected.length} item disetujui oleh ${activeActor.label}.`
+                    : `${selected.length} item diajukan ke BPO 1.`
         );
     };
 
@@ -333,15 +397,18 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
             <Row>
                 <Box flexGrow={ 1 }>
                     <Typography variant="h3">User Access Review (UAR)</Typography>
-                    <Typography color="text.secondary">
-                        Sertifikasi ulang akses aplikasi lanjutan UAM · Drafter UAR → BPO 1..N → Approved (Handover IT Telin)
-                    </Typography>
+                    <Box sx={ { mt: 0.75 } }>
+                        <Hint compact>
+                            Tinjau kesesuaian hak akses pengguna secara berkala dan kelola persetujuan Business Process
+                            Owner (BPO).
+                        </Hint>
+                    </Box>
                 </Box>
                 { selectedApp && (
                     <TextField
                         select
                         size="small"
-                        label="Simulasi peran aktif"
+                        label="Peran aktif"
                         value={ activeActor.key }
                         onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
                             setActorKey(event.target.value);
@@ -367,21 +434,20 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
             { !selectedApp ? (
                 <>
                     <Typography variant="h5">
-                        Aplikasi Terkonfigurasi UAR ({ configuredApps.length })
+                        Daftar Aplikasi ({ configuredApps.length })
                     </Typography>
                     { isApplicationListLoading ? (
-                        <Typography>Memuat daftar aplikasi WSO2IS...</Typography>
+                        <Typography>Memuat daftar aplikasi...</Typography>
                     ) : configuredApps.length === 0 ? (
                         <Alert severity="info">
-                            Belum ada aplikasi yang memiliki konfigurasi UAR aktif. Buka menu{" "}
-                            <strong>Applications → Application Detail → Tab UAM UAR</strong> untuk menetapkan Drafter
-                            UAR, minimal satu Business Process Owner (BPO), dan Set Waktu UAR terlebih dahulu.
+                            Belum ada aplikasi yang dikonfigurasi untuk UAR. Lengkapi penanggung jawab dan periode pada
+                            menu <strong>Applications → Detail Aplikasi → Tab UAM UAR</strong>.
                         </Alert>
                     ) : (
                         <Cards>
                             { configuredApps.map((entry: ConfiguredUARAppInterface): ReactElement => (
                                 <Panel key={ entry.id }>
-                                    <Typography variant="h5">{ entry.name }</Typography>
+                                    <Typography variant="h5" gutterBottom>{ entry.name }</Typography>
                                     <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
                                         Drafter: { picUserLabel(entry.pic.drafterUAR, entry.pic.users) } ·{ " " }
                                         { entry.pic.bpoSteps.length } tahap BPO
@@ -425,13 +491,13 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         <Box flexGrow={ 1 }>
                             <Typography variant="h5">{ selectedApp.name }</Typography>
                             <Typography variant="caption" color="text.secondary">
-                                Tipe Periode UAR: { formatPeriodType(selectedApp.pic.uarPeriodType) }
+                                Tipe Periode UAR: { formatPeriodType(selectedApp.pic.uarPeriodType) } · SLA Pelaporan:{ " " }
+                                { activePeriodSla }
                             </Typography>
                         </Box>
                         <Chip label={ `${selectedApp.pic.bpoSteps.length} Tahap BPO` } />
                     </Row>
 
-                    { /* FR-05 / FRS-M4-02: Alert severity="info" berbasis kalender berjalan (Quarterly / Monthly) */ }
                     { activePeriod && !hasActivePeriodCampaign && (
                         <Alert
                             severity="info"
@@ -446,7 +512,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         >
                             Belum ada pengajuan review UAR untuk aplikasi <strong>{ selectedApp.name }</strong> pada{ " " }
                             { activePeriod.periodType === "QUARTERLY" ? "kuartal berjalan" : "bulan berjalan" }{ " " }
-                            <strong>{ activePeriod.label }</strong>.
+                            <strong>{ activePeriod.label }</strong> (SLA pelaporan: <strong>{ activePeriodSla }</strong>
+                            ).
                         </Alert>
                     ) }
 
@@ -468,32 +535,15 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                 ) }
                             </Cards>
                             <Panel>
-                                <Row className="mb-4">
+                                <Row className="mb-3">
                                     <TextField
                                         size="small"
-                                        label="Cari campaign"
+                                        label="Cari campaign / NDE"
                                         value={ search }
                                         onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
                                             setSearch(event.target.value)
                                         }
                                     />
-                                    <TextField
-                                        select
-                                        size="small"
-                                        label="Status"
-                                        value={ filter }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            setFilter(event.target.value)
-                                        }
-                                    >
-                                        { [ "All", "Draft", "Pending", "Returned", "Approved" ].map(
-                                            (value: string): ReactElement => (
-                                                <MenuItem key={ value } value={ value }>
-                                                    { value }
-                                                </MenuItem>
-                                            )
-                                        ) }
-                                    </TextField>
                                     <Box flexGrow={ 1 } />
                                     { activeActor.role === "DRAFTER_UAR" && (
                                         <Button variant="contained" onClick={ startCreate }>
@@ -507,31 +557,31 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             <TableRow>
                                                 <TableCell>Campaign</TableCell>
                                                 <TableCell>Periode</TableCell>
-                                                <TableCell>Jatuh Tempo</TableCell>
-                                                <TableCell>Item Akses</TableCell>
-                                                <TableCell>Status</TableCell>
+                                                <TableCell>SLA Pelaporan</TableCell>
+                                                <TableCell>NDE</TableCell>
+                                                <TableCell>Item (User × Role)</TableCell>
+                                                <TableCell>Status UAR</TableCell>
                                                 <TableCell>Aksi</TableCell>
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
                                             { appRequests
-                                                .filter(
-                                                    (entry: ReviewRequestInterface): boolean =>
-                                                        `${entry.id} ${entry.name}`
-                                                            .toLowerCase()
-                                                            .includes(search.toLowerCase()) &&
-                                                        (filter === "All" || requestStatus(entry) === filter)
+                                                .filter((entry: ReviewRequestInterface): boolean =>
+                                                    `${entry.id} ${entry.name} ${entry.nde}`
+                                                        .toLowerCase()
+                                                        .includes(search.toLowerCase())
                                                 )
                                                 .map((entry: ReviewRequestInterface): ReactElement => (
                                                     <TableRow key={ entry.id }>
                                                         <TableCell>
-                                                            <Typography fontWeight={ 600 }>{ entry.name }</Typography>
+                                                            <Typography fontWeight={ 600 }>{ entry.id }</Typography>
                                                             <Typography variant="caption" color="text.secondary">
-                                                                { entry.id }
+                                                                { entry.name }
                                                             </Typography>
                                                         </TableCell>
                                                         <TableCell>{ entry.period } { entry.year }</TableCell>
-                                                        <TableCell>{ entry.due || "—" }</TableCell>
+                                                        <TableCell>{ entry.slaDueDate }</TableCell>
+                                                        <TableCell>{ entry.nde || "—" }</TableCell>
                                                         <TableCell>{ entry.items.length }</TableCell>
                                                         <TableCell>
                                                             <Chip
@@ -573,8 +623,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                     <Box flexGrow={ 1 }>
                                         <Typography variant="h5">{ request.name }</Typography>
                                         <Typography color="text.secondary">
-                                            { request.id } · { request.period } { request.year } · NDE:{ " " }
-                                            { request.nde || "—" }
+                                            { request.id } · { request.period } { request.year } · SLA:{ " " }
+                                            { request.slaDueDate } · NDE: { request.nde || "—" }
                                         </Typography>
                                     </Box>
                                     <Chip
@@ -582,13 +632,16 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         label={ requestStatus(request) }
                                     />
                                     <Button variant="outlined" onClick={ exportCSV }>
-                                        Download CSV (Handover IT Telin)
+                                        Download CSV
                                     </Button>
                                 </Row>
-                                <Typography variant="body2" color="text.secondary" sx={ { mb: 1.5 } }>
-                                    Alur: Drafter UAR → BPO 1..{ request.totalBpoSteps } → Approved (Handover manual IT
-                                    Telin). Return mundur satu tingkat (BPO N → BPO N-1 → ... → Drafter UAR).
-                                </Typography>
+                                <Box sx={ { mb: 1.5 } }>
+                                    <Hint compact>
+                                        Setiap baris mewakili satu pasangan User × Role. Pengajuan ditinjau berjenjang
+                                        oleh BPO 1 hingga BPO { request.totalBpoSteps } dan berakhir pada status
+                                        Approved sebagai dasar eksekusi manual tim IT Telin.
+                                    </Hint>
+                                </Box>
                                 <Row>
                                     { ([ "Draft", "Pending", "Returned", "Approved" ] as ItemStatus[]).map(
                                         (status: ItemStatus): ReactElement => (
@@ -606,7 +659,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                             </Panel>
 
                             <Panel>
-                                <Typography variant="h5" gutterBottom>Informasi Campaign</Typography>
+                                <Typography variant="h5" gutterBottom>Informasi Campaign UAR</Typography>
                                 <Box display="grid" gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))" gap={ 2 }>
                                     <TextField fullWidth label="Aplikasi" value={ selectedApp.name } disabled />
                                     <TextField
@@ -625,9 +678,17 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         label="Tahun"
                                         value={ request.year }
                                         disabled={ !editableMetadata }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            updateCampaign({ ...request, year: event.target.value })
-                                        }
+                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
+                                            const nextYear: string = event.target.value;
+                                            const nextSla: string = computeSlaDueDate(nextYear, request.period);
+
+                                            updateCampaign({
+                                                ...request,
+                                                due: nextSla,
+                                                slaDueDate: nextSla,
+                                                year: nextYear
+                                            });
+                                        } }
                                     />
                                     <TextField
                                         fullWidth
@@ -635,9 +696,17 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         label="Periode"
                                         value={ request.period }
                                         disabled={ !editableMetadata }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            updateCampaign({ ...request, period: event.target.value })
-                                        }
+                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
+                                            const nextPeriod: string = event.target.value;
+                                            const nextSla: string = computeSlaDueDate(request.year, nextPeriod);
+
+                                            updateCampaign({
+                                                ...request,
+                                                due: nextSla,
+                                                period: nextPeriod,
+                                                slaDueDate: nextSla
+                                            });
+                                        } }
                                     />
                                     <TextField
                                         fullWidth
@@ -656,7 +725,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             variant="contained"
                                             disabled={ request.items.length > 0 }
                                             onClick={ (): void => {
-                                                const items: AccessItemInterface[] = populateItemsFromUAM(selectedApp.id);
+                                                const items: AccessItemInterface[] = populateItemsFromUAM(
+                                                    selectedApp.id,
+                                                    liveRoles
+                                                );
 
                                                 updateCampaign({
                                                     ...request,
@@ -667,7 +739,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                             actor: activeActor.label,
                                                             actorRole: "DRAFTER_UAR",
                                                             itemIds: items.map((i: AccessItemInterface) => i.id),
-                                                            remarks: `Memuat ${items.length} item akses dari UAM.`,
+                                                            remarks: `Memuat ${items.length} baris User × Role dari UAM.`,
                                                             stepOrder: 0,
                                                             time: new Date().toISOString()
                                                         }
@@ -686,8 +758,17 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
 
                             <Panel>
                                 <Row>
-                                    <Typography variant="h5">Item Review Akses Pengguna</Typography>
-                                    <Box flexGrow={ 1 } />
+                                    <Box flexGrow={ 1 }>
+                                        <Typography variant="h5">
+                                            Item Review Akses Pengguna (1 Baris per User × Role)
+                                        </Typography>
+                                        <Box sx={ { mt: 0.5 } }>
+                                            <Hint compact>
+                                                Jika satu pengguna memiliki beberapa role, setiap role tampil sebagai
+                                                baris terpisah agar tindak lanjut dapat dipilih secara spesifik per role.
+                                            </Hint>
+                                        </Box>
+                                    </Box>
                                     <Typography variant="body2">
                                         { selected.length } dipilih · { eligible.length } dapat diproses oleh{ " " }
                                         { activeActor.label }
@@ -721,12 +802,14 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                     </TextField>
                                 </Row>
                                 <TableContainer>
-                                    <Table sx={ { minWidth: 1350 } } aria-label="Item review UAR">
+                                    <Table sx={ { minWidth: 1440 } } aria-label="Item review UAR">
                                         <TableHead>
                                             <TableRow>
                                                 <TableCell padding="checkbox">
                                                     <Checkbox
-                                                        checked={ eligible.length > 0 && selected.length === eligible.length }
+                                                        checked={
+                                                            eligible.length > 0 && selected.length === eligible.length
+                                                        }
                                                         indeterminate={
                                                             selected.length > 0 && selected.length < eligible.length
                                                         }
@@ -744,11 +827,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                     />
                                                 </TableCell>
                                                 <TableCell>Pengguna</TableCell>
-                                                <TableCell>Position & Role</TableCell>
-                                                <TableCell>Status di Aplikasi</TableCell>
-                                                <TableCell>Criteria</TableCell>
-                                                <TableCell>Recommendation</TableCell>
-                                                <TableCell>Justification</TableCell>
+                                                <TableCell>Role & Position</TableCell>
+                                                <TableCell>Kategori & Status</TableCell>
+                                                <TableCell>Tindak Lanjut UAR</TableCell>
+                                                <TableCell>Dokumen Pendukung / Role Tujuan</TableCell>
+                                                <TableCell>Justifikasi</TableCell>
                                                 <TableCell>Step & Status</TableCell>
                                             </TableRow>
                                         </TableHead>
@@ -761,6 +844,20 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                     activeActor.role === "DRAFTER_UAR" &&
                                                     item.currentBpoStep === 0 &&
                                                     (item.status === "Draft" || item.status === "Returned");
+                                                const code: string = resolveFollowUpActionCode(
+                                                    item.followUpActionCode,
+                                                    item.recommendation
+                                                );
+                                                const spec: GeneralVariableLoVInterface | undefined =
+                                                    getFollowUpActionSpec(code);
+                                                const needsBa: boolean = Boolean(
+                                                    spec?.extraConfig.requiresBa
+                                                    || (
+                                                        spec?.extraConfig.requiresBaForUserReview
+                                                        && item.userCategory === "USER_REVIEW"
+                                                    )
+                                                );
+                                                const userRoleCount: number = roleCountByUser[item.targetUserId] ?? 1;
 
                                                 return (
                                                     <TableRow key={ item.id }>
@@ -783,46 +880,175 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                             />
                                                         </TableCell>
                                                         <TableCell>
-                                                            <Typography fontWeight={ 600 }>{ item.user }</Typography>
+                                                            <Box
+                                                                sx={ {
+                                                                    alignItems: "center",
+                                                                    display: "flex",
+                                                                    flexWrap: "wrap",
+                                                                    gap: 0.75
+                                                                } }
+                                                            >
+                                                                <Typography fontWeight={ 600 }>
+                                                                    { item.user }
+                                                                </Typography>
+                                                                { userRoleCount > 1 && (
+                                                                    <Chip
+                                                                        size="small"
+                                                                        variant="outlined"
+                                                                        label={ `${userRoleCount} role` }
+                                                                    />
+                                                                ) }
+                                                            </Box>
                                                             <Typography variant="caption" color="text.secondary">
                                                                 NIK { item.nik } · { item.email } · { item.unit }
                                                             </Typography>
                                                         </TableCell>
                                                         <TableCell>
-                                                            <Typography>{ item.role }</Typography>
+                                                            <Typography fontWeight={ 600 }>{ item.role }</Typography>
                                                             <Typography variant="caption" color="text.secondary">
                                                                 { item.position }
                                                             </Typography>
                                                         </TableCell>
                                                         <TableCell>
-                                                            <Chip
-                                                                size="small"
-                                                                color={ item.appAccessStatus === "ACTIVE" ? "success" : "default" }
-                                                                label={ item.appAccessStatus }
-                                                            />
+                                                            <Box sx={ { display: "flex", flexDirection: "column", gap: 0.5 } }>
+                                                                <Chip
+                                                                    size="small"
+                                                                    color={
+                                                                        item.userCategory === "USER_REVIEW"
+                                                                            ? "warning"
+                                                                            : "success"
+                                                                    }
+                                                                    label={
+                                                                        item.userCategory === "USER_REVIEW"
+                                                                            ? "User Review"
+                                                                            : "User Active"
+                                                                    }
+                                                                />
+                                                                <Chip
+                                                                    size="small"
+                                                                    variant="outlined"
+                                                                    color={
+                                                                        item.appAccessStatus === "ACTIVE"
+                                                                            ? "success"
+                                                                            : "default"
+                                                                    }
+                                                                    label={ `App: ${item.appAccessStatus}` }
+                                                                />
+                                                            </Box>
                                                         </TableCell>
-                                                        <TableCell>{ item.criteria || "—" }</TableCell>
                                                         <TableCell>
                                                             <TextField
                                                                 select
                                                                 size="small"
-                                                                sx={ { minWidth: 220 } }
-                                                                value={ item.recommendation }
+                                                                sx={ { minWidth: 280 } }
+                                                                value={ code }
                                                                 disabled={ !canEditItem }
-                                                                onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
+                                                                onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
+                                                                    const val: string = event.target.value;
+                                                                    const nextSpec: GeneralVariableLoVInterface | undefined =
+                                                                        getFollowUpActionSpec(val);
+
+                                                                    if (!nextSpec) {
+                                                                        return;
+                                                                    }
                                                                     patchItem(item.id, {
-                                                                        recommendation: event.target.value as Recommendation
-                                                                    })
-                                                                }
+                                                                        actionType: nextSpec.extraConfig.directAppUserRemoval
+                                                                            ? "DEACTIVATE_APP_USER"
+                                                                            : "CERTIFY",
+                                                                        followUpActionCode: nextSpec.variableCode,
+                                                                        recommendation: nextSpec.variableLabel
+                                                                    });
+                                                                } }
                                                             >
-                                                                { RECOMMENDATION_OPTIONS.map(
-                                                                    (option: Recommendation): ReactElement => (
-                                                                        <MenuItem key={ option } value={ option }>
-                                                                            { option }
+                                                                { followUpOptions.map(
+                                                                    (opt: GeneralVariableLoVInterface): ReactElement => (
+                                                                        <MenuItem
+                                                                            key={ opt.variableCode }
+                                                                            value={ opt.variableCode }
+                                                                        >
+                                                                            { opt.variableLabel }
                                                                         </MenuItem>
                                                                     )
                                                                 ) }
                                                             </TextField>
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <Box
+                                                                sx={ {
+                                                                    display: "flex",
+                                                                    flexDirection: "column",
+                                                                    gap: 1,
+                                                                    minWidth: 220
+                                                                } }
+                                                            >
+                                                                { spec?.extraConfig.requiresTargetRole && (
+                                                                    <TextField
+                                                                        size="small"
+                                                                        label="Role Tujuan"
+                                                                        value={ item.targetRoleName || "" }
+                                                                        disabled={ !canEditItem }
+                                                                        onChange={ (
+                                                                            event: ChangeEvent<HTMLInputElement>
+                                                                        ): void =>
+                                                                            patchItem(item.id, {
+                                                                                targetRoleName: event.target.value
+                                                                            })
+                                                                        }
+                                                                    />
+                                                                ) }
+                                                                { needsBa && (
+                                                                    <TextField
+                                                                        size="small"
+                                                                        label={
+                                                                            spec?.extraConfig.requiresNde
+                                                                                ? "Ref NDE & BA Exception"
+                                                                                : "Ref Berita Acara (BA)"
+                                                                        }
+                                                                        value={ item.supportingDocRef || "" }
+                                                                        disabled={ !canEditItem }
+                                                                        onChange={ (
+                                                                            event: ChangeEvent<HTMLInputElement>
+                                                                        ): void =>
+                                                                            patchItem(item.id, {
+                                                                                supportingDocRef: event.target.value
+                                                                            })
+                                                                        }
+                                                                    />
+                                                                ) }
+                                                                { needsBa && spec?.extraConfig.maxBaOneYear && (
+                                                                    <TextField
+                                                                        size="small"
+                                                                        type="date"
+                                                                        label="Berlaku s.d. (Maks. 1 Thn)"
+                                                                        InputLabelProps={ { shrink: true } }
+                                                                        value={ item.supportingDocValidUntil || "" }
+                                                                        disabled={ !canEditItem }
+                                                                        onChange={ (
+                                                                            event: ChangeEvent<HTMLInputElement>
+                                                                        ): void =>
+                                                                            patchItem(item.id, {
+                                                                                supportingDocValidUntil:
+                                                                                    event.target.value
+                                                                            })
+                                                                        }
+                                                                    />
+                                                                ) }
+                                                                { spec?.extraConfig.directAppUserRemoval && (
+                                                                    <Chip
+                                                                        size="small"
+                                                                        variant="outlined"
+                                                                        color="warning"
+                                                                        label="Position & Role tetap utuh"
+                                                                    />
+                                                                ) }
+                                                                { !spec?.extraConfig.requiresTargetRole
+                                                                    && !needsBa
+                                                                    && !spec?.extraConfig.directAppUserRemoval && (
+                                                                    <Typography variant="caption" color="text.secondary">
+                                                                        —
+                                                                    </Typography>
+                                                                ) }
+                                                            </Box>
                                                         </TableCell>
                                                         <TableCell>
                                                             <TextField
@@ -871,15 +1097,15 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                 ) }
                                 <Row sx={ { mt: 2 } }>
                                     <Typography variant="body2">
-                                        { filteredItems.length } item · Halaman { page + 1 } /{ " " }
-                                        { Math.max(1, Math.ceil(filteredItems.length / 5)) }
+                                        { filteredItems.length } baris User × Role · Halaman { page + 1 } /{ " " }
+                                        { Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE)) }
                                     </Typography>
                                     <Box flexGrow={ 1 } />
                                     <Button disabled={ page === 0 } onClick={ (): void => setPage(page - 1) }>
                                         Sebelumnya
                                     </Button>
                                     <Button
-                                        disabled={ (page + 1) * 5 >= filteredItems.length }
+                                        disabled={ (page + 1) * PAGE_SIZE >= filteredItems.length }
                                         onClick={ (): void => setPage(page + 1) }
                                     >
                                         Berikutnya
@@ -940,7 +1166,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                     <Typography color="text.secondary">Belum ada tindakan.</Typography>
                                 ) : (
                                     request.history.map((entry: HistoryInterface, idx: number): ReactElement => (
-                                        <Box key={ `${entry.time}-${idx}` } sx={ { borderBottom: "1px solid", borderColor: "divider", py: 1.5 } }>
+                                        <Box
+                                            key={ `${entry.time}-${idx}` }
+                                            sx={ { borderBottom: "1px solid", borderColor: "divider", py: 1.5 } }
+                                        >
                                             <Typography fontWeight={ 600 }>
                                                 { entry.action } · { entry.actor } ·{ " " }
                                                 { new Date(entry.time).toLocaleString("id-ID", {
@@ -972,7 +1201,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                             }.`
                             : actionModal === "APPROVE"
                                 ? activeActor.step >= (request?.totalBpoSteps ?? 1)
-                                    ? "Final Approve menyelesaikan sertifikasi item untuk handover manual ke IT Telin."
+                                    ? "Final Approve menyelesaikan sertifikasi item sebagai dasar eksekusi manual tim IT Telin."
                                     : `Item terpilih akan diteruskan ke BPO ${activeActor.step + 1}.`
                                 : "Item terpilih akan dikirim ke BPO 1." }
                     </Typography>

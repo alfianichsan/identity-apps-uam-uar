@@ -12,6 +12,7 @@ import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
 import {
     PICAssignment,
+    formatPeriodType,
     isUAMConfigured,
     isUARConfigured,
     picStorageKey,
@@ -19,6 +20,7 @@ import {
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { ApplicationListItemInterface } from "@wso2is/admin.applications.v1/models/application";
 import { AppState } from "@wso2is/admin.core.v1/store";
+import { Hint } from "@wso2is/react-components";
 import React, { ChangeEvent, FunctionComponent, ReactElement, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import {
@@ -38,7 +40,7 @@ const WIDGETS: { label: string; match: (r: RequestSummary) => boolean }[] = [
     { label: "Persetujuan UAR", match: (r: RequestSummary): boolean => r.process === "UAR" && r.status === "Pending" },
     { label: "Draft Request", match: (r: RequestSummary): boolean => r.status === "Draft" },
     { label: "Request Dikembalikan", match: (r: RequestSummary): boolean => r.status === "Returned" },
-    { label: "Approved (Siap IT Telin)", match: (r: RequestSummary): boolean => r.status === "Approved" },
+    { label: "Disetujui", match: (r: RequestSummary): boolean => r.status === "Approved" },
     { label: "Request Lewat Jatuh Tempo", match: isOverdue }
 ];
 
@@ -137,9 +139,12 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
             <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "space-between" } }>
                 <Box>
                     <Typography variant="h3">Executive Summary</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                        Data live dari konfigurasi Tab UAM UAR serta transaksi aktif UAM & UAR di browser.
-                    </Typography>
+                    <Box sx={ { mt: 0.75 } }>
+                        <Hint compact>
+                            Ringkasan status pengajuan, antrean persetujuan, dan kepatuhan jadwal UAM serta UAR di
+                            seluruh aplikasi.
+                        </Hint>
+                    </Box>
                 </Box>
                 <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 1.5 } }>
                     <TextField
@@ -167,7 +172,7 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                         disabled={ !filteredRequests.some((r: RequestSummary) => r.status === "Approved") }
                         onClick={ (): void => exportHandoverCsv(true) }
                     >
-                        Export Approved (Handover IT Telin)
+                        Export Laporan Disetujui
                     </Button>
                 </Box>
             </Box>
@@ -184,9 +189,9 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
 
             <Box sx={ panel }>
                 <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "space-between", mb: 3 } }>
-                    <Typography variant="h4">My Widget Stats</Typography>
+                    <Typography variant="h4">Ringkasan Aktivitas</Typography>
                     <Button variant="outlined" size="small" onClick={ (): void => setCustomize(true) }>
-                        Personalize My Stats
+                        Atur Widget
                     </Button>
                 </Box>
                 <Box sx={ grid }>
@@ -225,62 +230,85 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
             </Box>
 
             <Box sx={ panel }>
-                <Typography variant="h4" sx={ { mb: 2 } }>
-                    My Application Account ({ appBreakdown.length } Terkonfigurasi)
+                <Typography variant="h4" sx={ { mb: 0.5 } }>
+                    Status Aplikasi ({ appBreakdown.length })
                 </Typography>
+                <Box sx={ { mb: 2 } }>
+                    <Hint compact>
+                        Pantau kelengkapan pengajuan UAM dan UAR untuk setiap aplikasi pada periode berjalan.
+                    </Hint>
+                </Box>
                 { appBreakdown.length === 0 ? (
                     <Typography color="text.secondary">
                         Belum ada aplikasi yang dikonfigurasi pada Tab UAM UAR.
                     </Typography>
                 ) : (
                     <Box sx={ { ...grid, gridTemplateColumns: { lg: "repeat(3,1fr)", sm: "repeat(2,1fr)", xs: "1fr" } } }>
-                        { appBreakdown.map((item: AppComplianceSummaryInterface): ReactElement => (
-                            <Box key={ item.applicationId } sx={ { ...panel, borderRadius: 2, p: 2 } }>
-                                <Typography variant="h6">{ item.applicationName }</Typography>
-                                <Typography variant="body2" color="text.secondary" sx={ { my: 1 } }>
-                                    { item.totalRequests } request/campaign tercatat
-                                </Typography>
-                                <Box sx={ { display: "flex", flexWrap: "wrap", gap: 0.75, mb: 1.5 } }>
-                                    { item.uamConfigured && (
-                                        <Chip
-                                            size="small"
-                                            color={ item.uamActivePeriodMissing ? "warning" : "success" }
-                                            label={
-                                                item.uamActivePeriodMissing
-                                                    ? `UAM ${item.uamActiveLabel} Belum Diajukan`
-                                                    : "UAM Aktif"
-                                            }
-                                        />
-                                    ) }
-                                    { item.uarConfigured && (
-                                        <Chip
-                                            size="small"
-                                            color={ item.uarActivePeriodMissing ? "warning" : "success" }
-                                            label={
-                                                item.uarActivePeriodMissing
-                                                    ? `UAR ${item.uarActiveLabel} Belum Diajukan`
-                                                    : "UAR Aktif"
-                                            }
-                                        />
-                                    ) }
+                        { appBreakdown.map((item: AppComplianceSummaryInterface): ReactElement => {
+                            const periodSummary: string = item.uamPeriodType && item.uarPeriodType
+                                ? `UAM: ${formatPeriodType(item.uamPeriodType)} · UAR: ${formatPeriodType(item.uarPeriodType)}`
+                                : item.uamPeriodType
+                                    ? formatPeriodType(item.uamPeriodType)
+                                    : item.uarPeriodType
+                                        ? formatPeriodType(item.uarPeriodType)
+                                        : "—";
+
+                            return (
+                                <Box key={ item.applicationId } sx={ { ...panel, borderRadius: 2, p: 2 } }>
+                                    <Typography variant="h6">{ item.applicationName }</Typography>
+                                    <Typography
+                                        variant="caption"
+                                        color="text.secondary"
+                                        display="block"
+                                        sx={ { mt: 0.5 } }
+                                    >
+                                        Tipe Periode: { periodSummary }
+                                    </Typography>
+                                    <Typography variant="body2" color="text.secondary" sx={ { my: 1 } }>
+                                        { item.totalRequests } request/campaign tercatat
+                                    </Typography>
+                                    <Box sx={ { display: "flex", flexWrap: "wrap", gap: 0.75, mb: 1.5 } }>
+                                        { item.uamConfigured && (
+                                            <Chip
+                                                size="small"
+                                                color={ item.uamActivePeriodMissing ? "warning" : "success" }
+                                                label={
+                                                    item.uamActivePeriodMissing
+                                                        ? `UAM ${item.uamActiveLabel} Belum Diajukan`
+                                                        : "UAM Aktif"
+                                                }
+                                            />
+                                        ) }
+                                        { item.uarConfigured && (
+                                            <Chip
+                                                size="small"
+                                                color={ item.uarActivePeriodMissing ? "warning" : "success" }
+                                                label={
+                                                    item.uarActivePeriodMissing
+                                                        ? `UAR ${item.uarActiveLabel} Belum Diajukan`
+                                                        : "UAR Aktif"
+                                                }
+                                            />
+                                        ) }
+                                    </Box>
+                                    <Button
+                                        size="small"
+                                        onClick={ (): void => {
+                                            setSelectedWidget(null);
+                                            setSelectedAppId(item.applicationId);
+                                        } }
+                                    >
+                                        Lihat Ringkasan ↗
+                                    </Button>
                                 </Box>
-                                <Button
-                                    size="small"
-                                    onClick={ (): void => {
-                                        setSelectedWidget(null);
-                                        setSelectedAppId(item.applicationId);
-                                    } }
-                                >
-                                    Lihat ringkasan ↗
-                                </Button>
-                            </Box>
-                        )) }
+                            );
+                        }) }
                     </Box>
                 ) }
             </Box>
 
             <Dialog open={ customize } onClose={ (): void => setCustomize(false) } fullWidth maxWidth="xs">
-                <DialogTitle>Personalize My Stats</DialogTitle>
+                <DialogTitle>Atur Tampilan Widget</DialogTitle>
                 <DialogContent>
                     { WIDGETS.map((widget, index: number): ReactElement => (
                         <Box
