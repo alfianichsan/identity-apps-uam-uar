@@ -15,7 +15,7 @@
 | **Target Runtime Server** | `wso2is-7.3.1-IAM` (Embedded Tomcat `9.0.113`, CXF `3.5.11`, OpenJDK `21.0.11`) |
 | **Database & JNDI** | PostgreSQL `16.14` — database `shared_db` via `jdbc/IAM_UAM_UAR_DB` (fallback `jdbc/SHARED_DB`) |
 | **Auth Mechanism** | WSO2IS `AuthenticationValve` (`Authorization: Bearer <token>` / Basic Auth dev) + `ActorContextResolver` |
-| **Task Terakhir Ter-deploy** | **`P2-04`** (Fondasi Auth/JNDI + Domain 0 Variables + Domain 1 PIC + Domain 2 UAM) |
+| **Task Terakhir Ter-deploy** | **`P2-06`** (Seluruh Domain Backend 0–5 LIVE: Variables + PIC + UAM + UAR + Dashboard & Audit Logs) |
 | **Last Updated** | `2026-12-08` |
 
 ---
@@ -39,17 +39,27 @@
 | 2 | Domain 0 — General Variables (LoV) | `GET` | `/api/uam-uar/v1/variables` | `VariablesResource#listVariables` | `m_general_variable` | `P2-02` | **LIVE** |
 | 3 | Domain 0 — General Variables (LoV) | `POST` | `/api/uam-uar/v1/variables` | `VariablesResource#createVariable` | `m_general_variable` | `P2-02` | **LIVE** |
 | 4 | Domain 0 — General Variables (LoV) | `PUT` | `/api/uam-uar/v1/variables/{id}` | `VariablesResource#updateVariable` | `m_general_variable` | `P2-02` | **LIVE** |
-| 5 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#getPic` | `application_pic_config`, `pic_approval_steps` | `P2-03` | **LIVE** |
-| 6 | Domain 1 — Application PIC | `PUT` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#putPic` | `application_pic_config`, `pic_approval_steps`, `pic_config_audit_logs` | `P2-03` | **LIVE** |
-| 7 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic/history` | `ApplicationPicResource#getHistory` | `pic_config_audit_logs`, `application_pic_config` | `P2-03` | **LIVE** |
-| 8 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/positions` | `UamResource#listPositions` | `public.hr_user` (`position_short_name`) | `P2-04` | **LIVE** |
-| 9 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | `ApplicationUamResource#getMatrix` | `position_role_matrix`, `public.hr_user` | `P2-04` | **LIVE** |
-| 10 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests` | `UamResource#listRequests` | `uam_request`, `pic_approval_steps` | `P2-04` | **LIVE** |
-| 11 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests` | `UamResource#createRequest` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
-| 12 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#getRequestDetail` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
-| 13 | Domain 2 — UAM | `PATCH` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#patchRequestMatrix` | `uam_request`, `uam_request_items`, `uam_approval_logs` (`REVISE`) | `P2-04` | **LIVE** |
-| 14 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | `UamResource#performAction` | `uam_request`, `uam_request_items`, `uam_approval_logs`, `position_role_matrix` | `P2-04` | **LIVE** |
-| 15 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}/export` | `UamResource#exportCsv` | `uam_request`, `uam_request_items` | `P2-04` | **LIVE** |
+| 5 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/pic` | `ApplicationPicResource#listPics` | `application_pic_config`, `pic_approval_steps` | `P2-03` | **LIVE** |
+| 6 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#getPic` | `application_pic_config`, `pic_approval_steps` | `P2-03` | **LIVE** |
+| 7 | Domain 1 — Application PIC | `PUT` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#putPic` | `application_pic_config`, `pic_approval_steps`, `pic_config_audit_logs` | `P2-03` | **LIVE** |
+| 8 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic/history` | `ApplicationPicResource#getHistory` | `pic_config_audit_logs`, `application_pic_config` | `P2-03` | **LIVE** |
+| 9 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/positions` | `UamResource#listPositions` | `public.hr_user` (`position_short_name`) | `P2-04` | **LIVE** |
+| 10 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | `ApplicationUamResource#getMatrix` | `position_role_matrix`, `public.hr_user` | `P2-04` | **LIVE** |
+| 11 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests` | `UamResource#listRequests` | `uam_request`, `pic_approval_steps` | `P2-04` | **LIVE** |
+| 12 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests` | `UamResource#createRequest` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
+| 13 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#getRequestDetail` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
+| 14 | Domain 2 — UAM | `PATCH` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#patchRequestMatrix` | `uam_request`, `uam_request_items`, `uam_approval_logs` (`REVISE`) | `P2-04` | **LIVE** |
+| 15 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | `UamResource#performAction` | `uam_request`, `uam_request_items`, `uam_approval_logs`, `position_role_matrix` | `P2-04` | **LIVE** |
+| 16 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}/export` | `UamResource#exportCsv` | `uam_request`, `uam_request_items` | `P2-04` | **LIVE** |
+| 17 | Domain 3 — UAR | `GET` | `/api/uam-uar/v1/applications/{applicationId}/users` | `ApplicationUarResource#listAppUsers` | `public.iam_user_application_access`, `public.hr_user`, `position_role_matrix` | `P2-05` | **LIVE** |
+| 18 | Domain 3 — UAR | `GET` | `/api/uam-uar/v1/uar/campaigns` | `UarResource#listCampaigns` | `uar_campaign`, `uar_review_item` | `P2-05` | **LIVE** |
+| 19 | Domain 3 — UAR | `POST` | `/api/uam-uar/v1/uar/campaigns` | `UarResource#createCampaign` | `uar_campaign`, `uar_review_item`, `uar_approval_logs`, `application_pic_config` | `P2-05` | **LIVE** |
+| 20 | Domain 3 — UAR | `GET` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | `UarResource#getCampaignItems` | `uar_campaign`, `uar_review_item`, `uar_approval_logs` *(JSON & `?format=csv`)* | `P2-05` | **LIVE** |
+| 21 | Domain 3 — UAR | `PATCH` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/items` | `UarResource#patchItems` | `uar_review_item`, `uar_campaign`, `uar_approval_logs` (`REVISE`), `m_general_variable` | `P2-05` | **LIVE** |
+| 22 | Domain 3 — UAR | `POST` | `/api/uam-uar/v1/uar/campaigns/{campaignId}/actions` | `UarResource#performAction` | `uar_campaign`, `uar_review_item`, `uar_approval_logs`, `user_application_status_logs` | `P2-05` | **LIVE** |
+| 23 | Domain 4 — Dashboard | `GET` | `/api/uam-uar/v1/dashboard/summary` | `DashboardResource#getSummary` | `uam_request`, `uar_campaign`, `uar_review_item`, `pic_approval_steps` | `P2-06` | **LIVE** |
+| 24 | Domain 4 — Dashboard | `GET` | `/api/uam-uar/v1/dashboard/applications` | `DashboardResource#getApplications` | `application_pic_config`, `pic_approval_steps`, `uam_request`, `uar_campaign` | `P2-06` | **LIVE** |
+| 25 | Domain 5 — Audit Logs | `GET` | `/api/uam-uar/v1/audit-logs` | `AuditLogResource#listAuditLogs` | `pic_config_audit_logs`, `uam_approval_logs`, `uar_approval_logs`, `user_application_status_logs` *(JSON & `?format=csv`)* | `P2-06` | **LIVE** |
 
 ---
 
@@ -187,6 +197,17 @@
     -H "Content-Type: application/json" \
     -d '{"variableLabel":"Quarterly (Triwulanan)","description":"Pilihan tipe periode triwulanan pada konfigurasi aplikasi.","sortOrder":1,"isActive":true,"extraConfig":{"defaultFor":"UAM"}}' \
     "https://localhost:9443/api/uam-uar/v1/variables/<VARIABLE_UUID>"
+  ```
+
+---
+
+### 4.4b. `GET /api/uam-uar/v1/applications/pic`
+- **Fungsi:** Mengembalikan seluruh konfigurasi PIC yang tersimpan pada `application_pic_config` + `pic_approval_steps` untuk tenant aktif dalam 1 request tunggal (anti N+1), mendukung filter opsional `?module=UAM` atau `?module=UAR`. Digunakan langsung oleh `apps/console/src/pages/uam/` (`useConfiguredUamPics`).
+- **Handler:** [`ApplicationPicResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/ApplicationPicResource.java) → `ApplicationPicService#listPics` → `ApplicationPicRepository#findAllByTenant`
+- **Query Parameters:** `module` *(opsional: `UAM` | `UAR`)*.
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/applications/pic?module=UAM"
   ```
 
 ---
@@ -355,11 +376,81 @@
 
 ---
 
-## 5. Antrean API Berikutnya (`Upcoming Planned Domains`)
+### 4.13. `GET /api/uam-uar/v1/applications/{applicationId}/users`
+- **Fungsi:** Mengembalikan daftar user yang ter-mapping pada `public.iam_user_application_access` (`ACTIVE`/`INACTIVE` dari `is_enabled`) lengkap dengan data HR (`public.hr_user`) dan daftar role aktif dari `position_role_matrix`. Mendukung `?clientId=`, `?status=ALL|ACTIVE|INACTIVE`, `?search=`, `?page=`, `?limit=`.
+- **Handler:** [`ApplicationUarResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/ApplicationUarResource.java) → `UarService#listAppUsers`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/applications/<APP_ID>/users?clientId=<CLIENT_ID>"
+  ```
 
-Seluruh domain di bawah ini mengacu pada kontrak [api-specification-uam-uar.md](../02-requirements/api-specification-uam-uar.md) dan **wajib ditambahkan ke Section 3 & 4 dokumen ini** segera setelah masing-masing task di-deploy ke `wso2is-7.3.1-IAM`:
+---
 
-| Task ID | Domain | Daftar Endpoint Terencana | Tabel DB Utama | Status |
-| :---: | :--- | :--- | :--- | :---: |
-| **`P2-05`** | **Domain 3 — User Access Review (UAR)** | `GET /applications/{applicationId}/users`, `GET/POST /uar/campaigns`, `GET/PATCH /uar/campaigns/{campaignId}/items` (9 LoV + Active-Holder Editing), `POST /uar/campaigns/{campaignId}/actions` (`itemUpdates[]` + `'REVISE'` + Return `step - 1`) | `uar_campaign`, `uar_review_item`, `uar_approval_logs`, `user_application_status_logs`, `iam_user_application_access`, `hr_user`, `m_general_variable` | Planned |
-| **`P2-06`** | **Domain 4 & 5 — Executive Summary & Audit Logs** | `GET /dashboard/summary`, `GET /dashboard/applications`, `GET /audit-logs` | Agregasi seluruh tabel UAM/UAR + PIC + logs | Planned |
+### 4.14. `GET /api/uam-uar/v1/uar/campaigns` & `POST /api/uam-uar/v1/uar/campaigns`
+- **Fungsi:**
+  - `GET`: Daftar campaign UAR terpaginasi beserta agregat `itemCounts` (`total`, `draft`, `pending`, `returned`, `approved`).
+  - `POST`: Membuat campaign UAR baru oleh `drafter_uar_user_id` (`403` bila bukan Drafter UAR), menghitung SLA tanggal 15 bulan N+1, menautkan `baseline_uam_request_id` terakhir, mengisi `uar_review_item` (**1 baris per pasangan unik `User × Role`**), dan mencatat log `'POPULATE'`.
+- **Handler:** [`UarResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UarResource.java) → `UarService#listCampaigns` / `createCampaign`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -X POST -u admin:admin -H "Content-Type: application/json" \
+    -d '{"applicationId":"<APP_ID>","name":"Review Akses Des 2026","reviewYear":"2026","reviewPeriod":"12","ndeNumber":"NDE-001/IAM/2026","items":[{"targetUserId":"u-901","userName":"Andi Pratama","email":"andi@telin.net","roleId":"role-viewer","roleName":"Viewer"}]}' \
+    "https://localhost:9443/api/uam-uar/v1/uar/campaigns"
+  ```
+
+---
+
+### 4.15. `GET /api/uam-uar/v1/uar/campaigns/{campaignId}/items` & `PATCH /api/uam-uar/v1/uar/campaigns/{campaignId}/items`
+- **Fungsi:**
+  - `GET`: Memuat header campaign, `bpoSteps`, item review (`canEditItem`, `allowedActions`), dan `history[]`; mendukung `?search=`, `?status=`, `?page=`, `?limit=`, serta **`?format=csv`** (ekspor CSV UTF-8 BOM anti-injection).
+  - `PATCH`: **Active-Holder Editing** — memvalidasi hak edit per item (`403` bagi non-pemegang step atau `Approved`) dan memvalidasi `followUpActionCode` terhadap 9 opsi aktif `m_general_variable` (`entity_group = 'UAR_FOLLOW_UP_ACTION'`, `400` bila tidak valid), serta mencatat log `'REVISE'` dengan `affected_item_ids` JSONB.
+- **Handler:** [`UarResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UarResource.java) → `UarService#getCampaignItems` / `exportCampaignCsv` / `patchItems`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/uar/campaigns/<CAMPAIGN_UUID>/items?format=csv"
+  curl -sk -X PATCH -u admin:admin -H "Content-Type: application/json" \
+    -d '{"updates":[{"itemId":"<ITEM_UUID>","followUpActionCode":"OK_ACCORDING_TO_ASSIGNMENT","justification":"Aktif sesuai jabatan"}]}' \
+    "https://localhost:9443/api/uam-uar/v1/uar/campaigns/<CAMPAIGN_UUID>/items"
+  ```
+
+---
+
+### 4.16. `POST /api/uam-uar/v1/uar/campaigns/{campaignId}/actions`
+- **Fungsi:** Menjalankan aksi *bulk*/*partial* (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN`) atas subset `itemIds[]` dengan opsional `itemUpdates[]` (auto-log `'REVISE'`). Menegakkan validasi `extra_config` 9 opsi LoV pada `SUBMIT` & `APPROVE` (Role Tujuan, NDE, BA ≤ 1 tahun, `justification` wajib), Return berjenjang `step - 1` (`remarks` wajib), pencatatan `user_application_status_logs` untuk `DEACTIVATE_APP_USER`/`ACTIVATE_APP_USER` saat Final `Approved` (mengisolasi `hr_user` & `position_role_matrix`), dan agregasi ulang status `uar_campaign`.
+- **Handler:** [`UarResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UarResource.java) → `UarService#performAction`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -X POST -u admin:admin -H "Content-Type: application/json" \
+    -d '{"action":"SUBMIT","itemIds":["<ITEM_UUID_1>","<ITEM_UUID_2>"]}' \
+    "https://localhost:9443/api/uam-uar/v1/uar/campaigns/<CAMPAIGN_UUID>/actions"
+  ```
+
+---
+
+### 4.17. `GET /api/uam-uar/v1/dashboard/summary` & `GET /api/uam-uar/v1/dashboard/applications`
+- **Fungsi:**
+  - `GET /dashboard/summary`: Mengagregasi 8 KPI widget (*My UAM Requests*, *UAM Approvals Pending*, *My UAR Requests*, *UAR Approvals Pending*, *Draft*, *Returned*, *Approved*, *Overdue*) + `completionPercent` + daftar request lintas UAM & UAR berdasarkan `actor.userId()` dan filter (`year`, `period`, `process`, `applicationId`, `status`, `overdueOnly`).
+  - `GET /dashboard/applications`: Menyediakan breakdown per aplikasi terkonfigurasi PIC (`uamPeriodType`, `uarPeriodType`, `uamTotal`, `uarTotal`, `pendingApprovals`, `overdueCount`, `userRolesInApp`).
+- **Handler:** [`DashboardResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/DashboardResource.java) → `DashboardAndAuditService#getSummary` / `getApplications`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/dashboard/summary"
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/dashboard/applications"
+  ```
+
+---
+
+### 4.18. `GET /api/uam-uar/v1/audit-logs`
+- **Fungsi:** Query terpadu (`UNION ALL`) atas seluruh 4 tabel audit permanen (`PIC`, `UAM`, `UAR`, `USER_APP_STATUS`) mendukung filter `domain` (`ALL|PIC|UAM|UAR|USER_APP_STATUS`), `applicationId`, `actorUserId`, `action`, `dateFrom`, `dateTo`, pagination `page`/`limit`, dan ekspor CSV UTF-8 BOM (`?format=csv`).
+- **Handler:** [`AuditLogResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/AuditLogResource.java) → `DashboardAndAuditService#listAuditLogs` / `exportAuditLogsCsv`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/audit-logs?domain=ALL&page=0&limit=20"
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/audit-logs?format=csv"
+  ```
+
+---
+
+## 5. Status Antrean Backend (`Upcoming Planned Domains`)
+
+Seluruh domain backend Fase 2 (**`P2-02` s.d. `P2-06` — 25 endpoint LIVE**, **24/24 JUnit 5 lulus**) dan integrasi frontend penuh (**`P2-07`** pada Tab `UAM UAR`, `UAM`, `UAR`, dan `Executive Summary`) telah selesai 100% dan terverifikasi (`tsc --noEmit` 0 error, ESLint 0 error). Proyek siap masuk ke **Fase 3 (`P3-01`–`P3-03`: Staging E2E, UAT & Production Cutover)**.

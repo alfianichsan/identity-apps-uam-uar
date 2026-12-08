@@ -69,8 +69,7 @@ import RegistrationFlowBanner from "./banners/registration-flow-banner";
 import { InboundProtocolsMeta } from "./meta/inbound-protocols.meta";
 import MyAccountOverview from "./my-account/my-account-overview";
 import { AccessConfiguration } from "./settings/access-configuration";
-import ApplicationPIC, { PICPermissionPreview } from "./settings/application-pic";
-import { PICPermissionMode, picStorageKey } from "./settings/application-pic-model";
+import ApplicationPIC from "./settings/application-pic";
 import { AdvancedSettings } from "./settings/advanced-settings";
 import { AttributeSettings } from "./settings/attribute-management/attribute-settings";
 import { GeneralApplicationSettings } from "./settings/general-application-settings";
@@ -209,8 +208,6 @@ export const EditApplication: FunctionComponent<EditApplicationPropsInterface> =
     const [ inboundProtocolList, setInboundProtocolList ] = useState<string[]>(undefined);
     const [ inboundProtocolConfig, setInboundProtocolConfig ] = useState<any>(undefined);
     const [ isInboundProtocolsRequestLoading, setInboundProtocolsRequestLoading ] = useState<boolean>(false);
-    // Mockup only. Replace this UI selector with verified custom permissions before production.
-    const [ picPermissionMode, setPICPermissionMode ] = useState<PICPermissionMode>("update");
     const [ tabPaneExtensions, setTabPaneExtensions ] = useState<ResourceTabPaneInterface[]>(undefined);
     const [ allowedOrigins, setAllowedOrigins ] = useState([]);
     const [ isAllowedOriginsUpdated, setIsAllowedOriginsUpdated ] = useState<boolean>(false);
@@ -1149,24 +1146,22 @@ export const EditApplication: FunctionComponent<EditApplicationPropsInterface> =
             ? filterTabsBasedOnExtensionTemplateMetadata(availableTabs)
             : availableTabs;
 
-        if (picPermissionMode !== "none" && application?.id) {
-            const storageKey: string = picStorageKey(tenantDomain, application.id, window.location.pathname);
-            return [...tabs, {
+        if (application?.id) {
+            return [ ...tabs, {
                 componentId: "application-pic",
                 "data-tabid": "application-pic",
                 menuItem: "UAM UAR",
                 render: () => (
                     <ResourceTab.Pane controlledSegmentation>
                         <ApplicationPIC
-                            key={ storageKey }
-                            storageKey={ storageKey }
+                            key={ application.id }
                             applicationId={ application.id }
-                            canView={ picPermissionMode !== "none" }
-                            canUpdate={ picPermissionMode === "update" && !readOnly }
+                            canView={ true }
+                            canUpdate={ !readOnly }
                         />
                     </ResourceTab.Pane>
                 )
-            }];
+            } ];
         }
         return tabs;
     };

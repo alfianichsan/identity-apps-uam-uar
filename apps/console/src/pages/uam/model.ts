@@ -1,3 +1,4 @@
+import { AsgardeoSPAClient, HttpClientInstance } from "@asgardeo/auth-react";
 import useRequest, {
     RequestConfigInterface,
     RequestErrorInterface,
@@ -5,6 +6,10 @@ import useRequest, {
 } from "@wso2is/admin.core.v1/hooks/use-request";
 import { store } from "@wso2is/admin.core.v1/store";
 import { HttpMethods } from "@wso2is/core/models";
+
+const uamHttpClient: HttpClientInstance = AsgardeoSPAClient.getInstance().httpRequest.bind(
+    AsgardeoSPAClient.getInstance()
+);
 
 export interface Role {
     id: string;
@@ -28,6 +33,271 @@ export interface UamPositionsResponseInterface {
     total: number;
     items: UamPositionApiItemInterface[];
 }
+
+export interface ApiApprovalStepDtoInterface {
+    id: string;
+    stepOrder: number;
+    userId: string;
+}
+
+export interface ApiApplicationPicDtoInterface {
+    applicationId: string;
+    tenantDomain: string;
+    version: number;
+    drafterUAM: string | null;
+    drafterUAR: string | null;
+    uamPeriodType: "QUARTERLY" | "MONTHLY";
+    uarPeriodType: "QUARTERLY" | "MONTHLY";
+    aoSteps: ApiApprovalStepDtoInterface[];
+    bpoSteps: ApiApprovalStepDtoInterface[];
+}
+
+export interface ApiApplicationPicListResponseInterface {
+    total: number;
+    items: ApiApplicationPicDtoInterface[];
+}
+
+export interface UamMatrixRowApiInterface {
+    position: UamPositionApiItemInterface;
+    grants: Record<string, boolean>;
+}
+
+export interface UamMatrixResponseInterface {
+    applicationId: string;
+    roles: Role[];
+    rows: UamMatrixRowApiInterface[];
+}
+
+export interface UamRequestSummaryApiInterface {
+    id: string;
+    requestCode: string;
+    applicationId: string;
+    name: string;
+    requestType: UAMRequestType;
+    reviewYear: string;
+    reviewPeriod: string;
+    slaDueDate: string;
+    status: Status;
+    currentStepOrder: number;
+    totalSteps: number;
+    returnedFromStep?: number | null;
+    returnedToStep?: number | null;
+    drafterUserId: string;
+    returnCount: number;
+    createdAt: string;
+    updatedAt: string;
+    approvedAt?: string | null;
+}
+
+export interface UamRequestListResponseInterface {
+    total: number;
+    page: number;
+    limit: number;
+    items: UamRequestSummaryApiInterface[];
+}
+
+export interface UamRequestItemApiInterface {
+    id: string;
+    itemType: string;
+    positionShortName: string;
+    roleId: string;
+    roleNameSnapshot?: string | null;
+    changeAction: "GRANT" | "REVOKE";
+    reason?: string | null;
+}
+
+export interface UamApprovalLogApiInterface {
+    id: string;
+    stepOrder: number;
+    returnedFromStep?: number | null;
+    returnedToStep?: number | null;
+    actorUserId: string;
+    actorRole: string;
+    action: string;
+    fromStatus?: string | null;
+    toStatus: string;
+    remarks?: string | null;
+    actedAt: string;
+}
+
+export interface UamRequestDetailApiInterface {
+    id: string;
+    requestCode: string;
+    applicationId: string;
+    tenantDomain: string;
+    name: string;
+    requestType: UAMRequestType;
+    reviewYear: string;
+    reviewPeriod: string;
+    slaDueDate: string;
+    status: Status;
+    currentStepOrder: number;
+    totalSteps: number;
+    returnedFromStep?: number | null;
+    returnedToStep?: number | null;
+    drafterUserId: string;
+    returnCount: number;
+    canEditMatrix: boolean;
+    allowedActions: string[];
+    items: UamRequestItemApiInterface[];
+    history: UamApprovalLogApiInterface[];
+    createdAt: string;
+    updatedAt: string;
+    approvedAt?: string | null;
+}
+
+export interface UamActionResponseApiInterface {
+    id: string;
+    requestCode: string;
+    status: Status;
+    currentStepOrder: number;
+    totalSteps: number;
+    returnedFromStep?: number | null;
+    returnedToStep?: number | null;
+    returnCount: number;
+    baselinePromoted: boolean;
+}
+
+export interface MatrixUpdateInputInterface {
+    positionShortName: string;
+    roleId: string;
+    roleNameSnapshot: string;
+    granted: boolean;
+    reason?: string;
+}
+
+export interface CreateUamRequestPayloadInterface {
+    applicationId: string;
+    name: string;
+    requestType?: UAMRequestType;
+    reviewYear: string;
+    reviewPeriod: string;
+    slaDueDate?: string;
+    submitImmediately: boolean;
+    items: MatrixUpdateInputInterface[];
+}
+
+export interface PatchUamMatrixPayloadInterface {
+    matrixUpdates: MatrixUpdateInputInterface[];
+    remarks?: string;
+}
+
+export interface UamActionPayloadInterface {
+    action: "SUBMIT" | "RESUBMIT" | "APPROVE" | "RETURN";
+    remarks?: string;
+    matrixUpdates?: MatrixUpdateInputInterface[];
+}
+
+export const extractUamApiError = (err: unknown, fallback: string): string => {
+    const responseData: { message?: string } | undefined = (
+        err as { response?: { data?: { message?: string } } }
+    )?.response?.data;
+
+    return responseData?.message || fallback;
+};
+
+export const matrixFromApiResponse = (response?: UamMatrixResponseInterface): MatrixMapping => {
+    const matrix: MatrixMapping = {};
+
+    if (!response || !Array.isArray(response.rows)) {
+        return matrix;
+    }
+
+    for (const row of response.rows) {
+        const posKey: string = (row?.position?.positionShortName || row?.position?.id || "").trim();
+
+        if (!posKey) {
+            continue;
+        }
+        matrix[posKey] = {};
+        if (row.grants && typeof row.grants === "object") {
+            for (const [ roleId, granted ] of Object.entries(row.grants)) {
+                matrix[posKey][roleId] = Boolean(granted);
+            }
+        }
+    }
+
+    return matrix;
+};
+
+const cloneMatrix = (source: MatrixMapping): MatrixMapping => {
+    const copy: MatrixMapping = {};
+
+    for (const [ posKey, row ] of Object.entries(source)) {
+        copy[posKey] = { ...row };
+    }
+
+    return copy;
+};
+
+/**
+ * Reconstructs baselineMatrix and proposedMatrix for a DB UAM request so persistent
+ * "+ Ditambahkan" / "− Dicabut" cell diffs render accurately across Draft, Pending, Returned, and Approved.
+ */
+export const buildRequestMatrices = (
+    activeBaseline: MatrixMapping,
+    detail?: UamRequestDetailApiInterface
+): { baselineMatrix: MatrixMapping; proposedMatrix: MatrixMapping } => {
+    const base: MatrixMapping = cloneMatrix(activeBaseline);
+
+    if (!detail) {
+        return { baselineMatrix: base, proposedMatrix: cloneMatrix(base) };
+    }
+
+    const items: UamRequestItemApiInterface[] = Array.isArray(detail.items) ? detail.items : [];
+
+    if (detail.status === "Approved") {
+        const proposed: MatrixMapping = cloneMatrix(base);
+
+        for (const item of items) {
+            if (!item.positionShortName || !item.roleId) {
+                continue;
+            }
+            if (!proposed[item.positionShortName]) {
+                proposed[item.positionShortName] = {};
+            }
+            proposed[item.positionShortName][item.roleId] = item.changeAction === "GRANT";
+        }
+
+        const beforeApproval: MatrixMapping = cloneMatrix(proposed);
+
+        for (const item of items) {
+            if (!item.positionShortName || !item.roleId) {
+                continue;
+            }
+            if (!beforeApproval[item.positionShortName]) {
+                beforeApproval[item.positionShortName] = {};
+            }
+            beforeApproval[item.positionShortName][item.roleId] = item.changeAction !== "GRANT";
+        }
+
+        return { baselineMatrix: beforeApproval, proposedMatrix: proposed };
+    }
+
+    const proposed: MatrixMapping = cloneMatrix(base);
+
+    for (const item of items) {
+        if (!item.positionShortName || !item.roleId) {
+            continue;
+        }
+        if (!proposed[item.positionShortName]) {
+            proposed[item.positionShortName] = {};
+        }
+        proposed[item.positionShortName][item.roleId] = item.changeAction === "GRANT";
+    }
+
+    return { baselineMatrix: base, proposedMatrix: proposed };
+};
+
+export const changesToMatrixUpdates = (changes: MatrixChangeItemInterface[]): MatrixUpdateInputInterface[] =>
+    changes.map(
+        (change: MatrixChangeItemInterface): MatrixUpdateInputInterface => ({
+            granted: change.action === "GRANT",
+            positionShortName: change.positionName,
+            roleId: change.roleId,
+            roleNameSnapshot: change.roleName
+        })
+    );
 
 export const getPositionDisplayName = (position: Position): string =>
     (position.positionShortName || position.name || position.id).trim();
@@ -118,6 +388,157 @@ export const useUamPositions = (
         isValidating,
         mutate
     };
+};
+
+export const useConfiguredUamPics = (
+    shouldFetch: boolean = true
+): RequestResultInterface<ApiApplicationPicListResponseInterface, RequestErrorInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/applications/pic?module=UAM`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        ApiApplicationPicListResponseInterface,
+        RequestErrorInterface
+    >(shouldFetch ? requestConfig : null, { revalidateOnFocus: false });
+
+    return {
+        data,
+        error,
+        isLoading: shouldFetch ? (isLoading ?? (!error && !data)) : false,
+        isValidating,
+        mutate
+    };
+};
+
+export const useUamMatrix = (
+    applicationId: string,
+    shouldFetch: boolean = true
+): RequestResultInterface<UamMatrixResponseInterface, RequestErrorInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const enabled: boolean = shouldFetch && Boolean(applicationId);
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/applications/${encodeURIComponent(applicationId)}/uam/matrix`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        UamMatrixResponseInterface,
+        RequestErrorInterface
+    >(enabled ? requestConfig : null, { revalidateOnFocus: false });
+
+    return {
+        data,
+        error,
+        isLoading: enabled ? (isLoading ?? (!error && !data)) : false,
+        isValidating,
+        mutate
+    };
+};
+
+export const useUamRequests = (
+    applicationId: string,
+    shouldFetch: boolean = true
+): RequestResultInterface<UamRequestListResponseInterface, RequestErrorInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const enabled: boolean = shouldFetch && Boolean(applicationId);
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/uam/requests?applicationId=${encodeURIComponent(applicationId)}&page=0&limit=100`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        UamRequestListResponseInterface,
+        RequestErrorInterface
+    >(enabled ? requestConfig : null, { revalidateOnFocus: false });
+
+    return {
+        data,
+        error,
+        isLoading: enabled ? (isLoading ?? (!error && !data)) : false,
+        isValidating,
+        mutate
+    };
+};
+
+export const useUamRequestDetail = (
+    requestId: string,
+    shouldFetch: boolean = true
+): RequestResultInterface<UamRequestDetailApiInterface, RequestErrorInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const enabled: boolean = shouldFetch && Boolean(requestId);
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/uam/requests/${encodeURIComponent(requestId)}`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        UamRequestDetailApiInterface,
+        RequestErrorInterface
+    >(enabled ? requestConfig : null, { revalidateOnFocus: false });
+
+    return {
+        data,
+        error,
+        isLoading: enabled ? (isLoading ?? (!error && !data)) : false,
+        isValidating,
+        mutate
+    };
+};
+
+export const createUamRequestApi = async (
+    payload: CreateUamRequestPayloadInterface
+): Promise<UamRequestDetailApiInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const response = await uamHttpClient({
+        data: payload,
+        headers: {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+        },
+        method: HttpMethods.POST,
+        url: `${serverHost}/api/uam-uar/v1/uam/requests`
+    });
+
+    return response.data as UamRequestDetailApiInterface;
+};
+
+export const patchUamRequestMatrixApi = async (
+    requestId: string,
+    payload: PatchUamMatrixPayloadInterface
+): Promise<UamRequestDetailApiInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const response = await uamHttpClient({
+        data: payload,
+        headers: {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+        },
+        method: HttpMethods.PATCH,
+        url: `${serverHost}/api/uam-uar/v1/uam/requests/${encodeURIComponent(requestId)}`
+    });
+
+    return response.data as UamRequestDetailApiInterface;
+};
+
+export const performUamActionApi = async (
+    requestId: string,
+    payload: UamActionPayloadInterface
+): Promise<UamActionResponseApiInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const response = await uamHttpClient({
+        data: payload,
+        headers: {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+        },
+        method: HttpMethods.POST,
+        url: `${serverHost}/api/uam-uar/v1/uam/requests/${encodeURIComponent(requestId)}/actions`
+    });
+
+    return response.data as UamActionResponseApiInterface;
 };
 
 export const DEFAULT_ROWS_PER_PAGE: number = 10;
@@ -863,7 +1284,9 @@ export const applyUAMAction = (request: UAMRequest, params: UAMActionParamsInter
     };
 };
 
-export const uamRequestCsv = (request: UAMRequest): string => {
+export const uamRequestCsv = (
+    request: Pick<UAMRequest, "roles" | "positions" | "baselineMatrix" | "matrix">
+): string => {
     const rows: string[][] = [
         [ "Position", ...request.roles.map((role: Role): string => role.name) ],
         ...request.positions.map((position: Position): string[] => [

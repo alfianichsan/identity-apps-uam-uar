@@ -20,7 +20,11 @@
                 id.telin.iam.uamuar.resource.VariablesResource,
                 id.telin.iam.uamuar.resource.ApplicationPicResource,
                 id.telin.iam.uamuar.resource.ApplicationUamResource,
-                id.telin.iam.uamuar.resource.UamResource
+                id.telin.iam.uamuar.resource.UamResource,
+                id.telin.iam.uamuar.resource.ApplicationUarResource,
+                id.telin.iam.uamuar.resource.UarResource,
+                id.telin.iam.uamuar.resource.DashboardResource,
+                id.telin.iam.uamuar.resource.AuditLogResource
             </param-value>
         </init-param>
         <init-param>

@@ -1,167 +1,135 @@
-import {
-    ActivePeriodInfoInterface,
-    PICAssignment,
-    PeriodType,
-    getActivePeriodInfo,
-    isUAMConfigured,
-    isUARConfigured,
-    matchesActivePeriod,
-    picUserLabel
-} from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
-import { UAMRequest, readUAMStore } from "../uam/model";
-import { ReviewRequestInterface, readUARStore, requestStatus } from "../uar/model";
+import useRequest, {
+    RequestConfigInterface,
+    RequestErrorInterface,
+    RequestResultInterface
+} from "@wso2is/admin.core.v1/hooks/use-request";
+import { store } from "@wso2is/admin.core.v1/store";
+import { HttpMethods } from "@wso2is/core/models";
+import { PeriodType } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 
 export type Process = "UAM" | "UAR";
 export type Status = "Draft" | "Pending" | "Returned" | "Approved";
 
-export interface RequestSummary {
+export interface DashboardWidgetsApiInterface {
+    myUamRequests: number;
+    uamApprovalsPending: number;
+    myUarRequests: number;
+    uarApprovalsPending: number;
+    draft: number;
+    returned: number;
+    approved: number;
+    overdue: number;
+}
+
+export interface DashboardRequestItemApiInterface {
     id: string;
+    code: string;
     name: string;
     applicationId: string;
-    application: string;
     process: Process;
-    year: string;
-    period: string;
+    reviewYear: string;
+    reviewPeriod: string;
     status: Status;
-    items: number;
-    drafter: string;
-    approver: string;
-    due: string;
-    returnEvents: number;
-    remarks: string;
+    dueDate?: string | null;
+    slaDueDate?: string | null;
+    overdue: boolean;
+    currentStepOrder: number;
+    totalSteps: number;
+    drafterUserId: string;
+    pendingMyApproval: boolean;
+    updatedAt: string;
+}
+
+export interface DashboardSummaryResponseInterface {
+    widgets: DashboardWidgetsApiInterface;
+    completionPercent: number;
+    totalRequests: number;
+    requests: DashboardRequestItemApiInterface[];
+}
+
+export interface DashboardApplicationApiInterface {
+    applicationId: string;
+    uamPeriodType: PeriodType;
+    uarPeriodType: PeriodType;
+    uamTotal: number;
+    uarTotal: number;
+    pendingApprovals: number;
+    overdueCount: number;
+    userRolesInApp: string[];
+}
+
+export interface DashboardApplicationsResponseInterface {
+    total: number;
+    applications: DashboardApplicationApiInterface[];
 }
 
 export interface AppComplianceSummaryInterface {
     applicationId: string;
     applicationName: string;
-    uamConfigured: boolean;
-    uarConfigured: boolean;
-    uamPeriodType?: PeriodType;
-    uarPeriodType?: PeriodType;
+    uamPeriodType: PeriodType;
+    uarPeriodType: PeriodType;
+    uamTotal: number;
+    uarTotal: number;
+    totalRequests: number;
+    pendingApprovals: number;
+    overdueCount: number;
     uamActivePeriodMissing: boolean;
     uarActivePeriodMissing: boolean;
     uamActiveLabel?: string;
     uarActiveLabel?: string;
-    totalRequests: number;
 }
 
 export const EXEC_PREFS_STORAGE_KEY: string = "wso2-console:exec-summary-prefs:v1";
 
-export const todayJakartaIso = (): string => {
-    const parts: Intl.DateTimeFormatPart[] = new Intl.DateTimeFormat("en-CA", {
-        day: "2-digit",
-        month: "2-digit",
-        timeZone: "Asia/Jakarta",
-        year: "numeric"
-    }).formatToParts(new Date());
-    const y: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "year")?.value || "2026";
-    const m: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "month")?.value || "01";
-    const d: string = parts.find((p: Intl.DateTimeFormatPart): boolean => p.type === "day")?.value || "01";
+export const useDashboardSummary = (
+    processFilter: string = "All"
+): RequestResultInterface<DashboardSummaryResponseInterface, RequestErrorInterface> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const query: string = processFilter && processFilter !== "All" ? `?process=${encodeURIComponent(processFilter)}` : "";
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/dashboard/summary${query}`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        DashboardSummaryResponseInterface,
+        RequestErrorInterface
+    >(requestConfig, { revalidateOnFocus: false });
 
-    return `${y}-${m}-${d}`;
+    return {
+        data,
+        error,
+        isLoading: isLoading ?? (!error && !data),
+        isValidating,
+        mutate
+    };
 };
 
-export const isOverdue = (request: RequestSummary): boolean =>
-    Boolean(request.due) && request.status !== "Approved" && request.due < todayJakartaIso();
+export const useDashboardApplications = (): RequestResultInterface<
+    DashboardApplicationsResponseInterface,
+    RequestErrorInterface
+> => {
+    const serverHost: string = store.getState().config.deployment.serverHost;
+    const requestConfig: RequestConfigInterface = {
+        headers: { Accept: "application/json" },
+        method: HttpMethods.GET,
+        url: `${serverHost}/api/uam-uar/v1/dashboard/applications`
+    };
+    const { data, error, isLoading, isValidating, mutate } = useRequest<
+        DashboardApplicationsResponseInterface,
+        RequestErrorInterface
+    >(requestConfig, { revalidateOnFocus: false });
 
-export const activePIC = (request: RequestSummary): string =>
-    request.status === "Approved" ? "IT Telin (Handover)" : request.status === "Pending" ? request.approver : request.drafter;
-
-export const loadLiveGovernanceSummaries = (
-    configuredApps: { id: string; name: string; pic: PICAssignment }[]
-): { requests: RequestSummary[]; appBreakdown: AppComplianceSummaryInterface[] } => {
-    const uamRequests: UAMRequest[] = readUAMStore().requests;
-    const uarCampaigns: ReviewRequestInterface[] = readUARStore().campaigns;
-    const appById: Map<string, { id: string; name: string; pic: PICAssignment }> = new Map(
-        configuredApps.map((app) => [ app.id, app ])
-    );
-
-    const summaries: RequestSummary[] = [
-        ...uamRequests.map((req: UAMRequest): RequestSummary => {
-            const pic: PICAssignment | undefined = appById.get(req.applicationId)?.pic;
-            const lastEvent = req.history[req.history.length - 1];
-            const currentAoUserId: string | undefined = req.currentStepOrder > 0
-                ? pic?.aoSteps[req.currentStepOrder - 1]?.userId
-                : undefined;
-
-            return {
-                application: req.applicationName,
-                applicationId: req.applicationId,
-                approver: pic && currentAoUserId
-                    ? `AO ${req.currentStepOrder} (${picUserLabel(currentAoUserId, pic.users)})`
-                    : `AO ${Math.max(1, req.currentStepOrder)}`,
-                drafter: pic ? picUserLabel(pic.drafterUAM, pic.users) : "Drafter UAM",
-                due: req.dueDate || "",
-                id: req.id,
-                items: req.positions.length,
-                name: req.name,
-                period: req.reviewPeriod,
-                process: "UAM",
-                remarks: lastEvent?.remarks || lastEvent?.action || "—",
-                returnEvents: req.returnCount,
-                status: req.status,
-                year: req.reviewYear
-            };
-        }),
-        ...uarCampaigns.map((camp: ReviewRequestInterface): RequestSummary => {
-            const pic: PICAssignment | undefined = appById.get(camp.application)?.pic;
-            const lastEvent = camp.history[camp.history.length - 1];
-
-            return {
-                application: camp.applicationName,
-                applicationId: camp.application,
-                approver: pic?.bpoSteps[0]
-                    ? `BPO (${picUserLabel(pic.bpoSteps[0].userId, pic.users)})`
-                    : "BPO",
-                drafter: pic ? picUserLabel(pic.drafterUAR, pic.users) : "Drafter UAR",
-                due: camp.due || "",
-                id: camp.id,
-                items: camp.items.length,
-                name: camp.name,
-                period: camp.period,
-                process: "UAR",
-                remarks: lastEvent?.remarks || lastEvent?.action || "—",
-                returnEvents: camp.returnCount,
-                status: requestStatus(camp),
-                year: camp.year
-            };
-        })
-    ];
-
-    const appBreakdown: AppComplianceSummaryInterface[] = configuredApps.map(
-        (app): AppComplianceSummaryInterface => {
-            const uamOk: boolean = isUAMConfigured(app.pic);
-            const uarOk: boolean = isUARConfigured(app.pic);
-            const uamPeriod: ActivePeriodInfoInterface | null = uamOk ? getActivePeriodInfo(app.pic.uamPeriodType) : null;
-            const uarPeriod: ActivePeriodInfoInterface | null = uarOk ? getActivePeriodInfo(app.pic.uarPeriodType) : null;
-            const appUam = uamRequests.filter((r: UAMRequest): boolean => r.applicationId === app.id);
-            const appUar = uarCampaigns.filter((c: ReviewRequestInterface): boolean => c.application === app.id);
-
-            return {
-                applicationId: app.id,
-                applicationName: app.name,
-                totalRequests: appUam.length + appUar.length,
-                uamActiveLabel: uamPeriod?.label,
-                uamActivePeriodMissing: Boolean(
-                    uamPeriod &&
-                    !appUam.some((r: UAMRequest) => matchesActivePeriod(r.reviewYear, r.reviewPeriod, uamPeriod))
-                ),
-                uamConfigured: uamOk,
-                uamPeriodType: uamOk ? app.pic.uamPeriodType : undefined,
-                uarActiveLabel: uarPeriod?.label,
-                uarActivePeriodMissing: Boolean(
-                    uarPeriod &&
-                    !appUar.some((c: ReviewRequestInterface) => matchesActivePeriod(c.year, c.period, uarPeriod))
-                ),
-                uarConfigured: uarOk,
-                uarPeriodType: uarOk ? app.pic.uarPeriodType : undefined
-            };
-        }
-    );
-
-    return { appBreakdown, requests: summaries };
+    return {
+        data,
+        error,
+        isLoading: isLoading ?? (!error && !data),
+        isValidating,
+        mutate
+    };
 };
 
+// ponytail: per-browser widget toggle stays in localStorage; move to backend only if cross-device sync is needed.
 export const readWidgetPreferences = (count: number): boolean[] => {
     try {
         const raw: string | null = window.localStorage.getItem(EXEC_PREFS_STORAGE_KEY);
@@ -185,39 +153,34 @@ export const writeWidgetPreferences = (enabled: boolean[]): void => {
     window.localStorage.setItem(EXEC_PREFS_STORAGE_KEY, JSON.stringify(enabled));
 };
 
-export const csvForRequests = (requests: RequestSummary[]): string => {
+export const csvForRequests = (
+    requests: DashboardRequestItemApiInterface[],
+    appNames: Map<string, string>
+): string => {
     const rows: string[][] = [
         [
-            "Request ID",
+            "Kode Request",
             "Nama",
             "Aplikasi",
             "Proses",
             "Tahun",
             "Periode",
             "Status",
-            "Item Akses",
-            "PIC Aktif",
-            "Approver",
+            "Step",
             "Jatuh Tempo",
-            "Overdue",
-            "Kejadian Return",
-            "Remarks"
+            "Overdue"
         ],
-        ...requests.map((request: RequestSummary): string[] => [
-            request.id,
+        ...requests.map((request: DashboardRequestItemApiInterface): string[] => [
+            request.code,
             request.name,
-            request.application,
+            appNames.get(request.applicationId) || request.applicationId,
             request.process,
-            request.year,
-            request.period,
+            request.reviewYear,
+            request.reviewPeriod,
             request.status,
-            String(request.items),
-            activePIC(request),
-            request.approver,
-            request.due || "—",
-            isOverdue(request) ? "Ya" : "Tidak",
-            String(request.returnEvents),
-            request.remarks
+            `${request.currentStepOrder}/${request.totalSteps}`,
+            request.dueDate || request.slaDueDate || "—",
+            request.overdue ? "Ya" : "Tidak"
         ])
     ];
 

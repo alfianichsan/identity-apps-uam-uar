@@ -29,6 +29,69 @@ public class ApplicationPicRepository {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() { };
 
+    public List<ApplicationPicDto> findAllByTenant(String tenantDomain) {
+        String configSql = "SELECT id, application_id, tenant_domain, drafter_uam_user_id, drafter_uar_user_id, "
+            + "uam_period_type, uar_period_type, version "
+            + "FROM application_pic_config "
+            + "WHERE tenant_domain = ? "
+            + "ORDER BY updated_at DESC, application_id ASC";
+        String stepsSql = "SELECT s.pic_config_id, s.id, s.workflow_type, s.step_order, s.approver_user_id "
+            + "FROM pic_approval_steps s "
+            + "JOIN application_pic_config c ON c.id = s.pic_config_id "
+            + "WHERE c.tenant_domain = ? "
+            + "ORDER BY s.pic_config_id, s.workflow_type, s.step_order ASC";
+
+        try (Connection conn = DataSourceProvider.getConnection()) {
+            Map<UUID, List<ApprovalStepDto>> aoByConfig = new LinkedHashMap<>();
+            Map<UUID, List<ApprovalStepDto>> bpoByConfig = new LinkedHashMap<>();
+
+            try (PreparedStatement ps = conn.prepareStatement(stepsSql)) {
+                ps.setString(1, tenantDomain);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        UUID cfgId = (UUID) rs.getObject("pic_config_id");
+                        ApprovalStepDto step = new ApprovalStepDto(
+                            rs.getObject("id").toString(),
+                            rs.getInt("step_order"),
+                            rs.getString("approver_user_id")
+                        );
+                        String workflowType = rs.getString("workflow_type");
+                        if ("AO".equals(workflowType)) {
+                            aoByConfig.computeIfAbsent(cfgId, k -> new ArrayList<>()).add(step);
+                        } else if ("BPO".equals(workflowType)) {
+                            bpoByConfig.computeIfAbsent(cfgId, k -> new ArrayList<>()).add(step);
+                        }
+                    }
+                }
+            }
+
+            List<ApplicationPicDto> result = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(configSql)) {
+                ps.setString(1, tenantDomain);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        UUID cfgId = (UUID) rs.getObject("id");
+                        result.add(new ApplicationPicDto(
+                            rs.getString("application_id"),
+                            rs.getString("tenant_domain"),
+                            rs.getInt("version"),
+                            new PermissionsDto(true, true),
+                            rs.getString("drafter_uam_user_id"),
+                            rs.getString("drafter_uar_user_id"),
+                            rs.getString("uam_period_type"),
+                            rs.getString("uar_period_type"),
+                            aoByConfig.getOrDefault(cfgId, Collections.emptyList()),
+                            bpoByConfig.getOrDefault(cfgId, Collections.emptyList())
+                        ));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException ex) {
+            throw ApiException.internal("Gagal membaca daftar konfigurasi PIC aplikasi: " + ex.getMessage());
+        }
+    }
+
     public Optional<ApplicationPicDto> findByApplicationId(String tenantDomain, String applicationId) {
         String configSql = "SELECT id, application_id, tenant_domain, drafter_uam_user_id, drafter_uar_user_id, "
             + "uam_period_type, uar_period_type, version "

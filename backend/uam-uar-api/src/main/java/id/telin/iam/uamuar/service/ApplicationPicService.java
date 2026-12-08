@@ -1,6 +1,7 @@
 package id.telin.iam.uamuar.service;
 
 import id.telin.iam.uamuar.dto.ApplicationPicDto;
+import id.telin.iam.uamuar.dto.ApplicationPicDto.ApplicationPicListResponse;
 import id.telin.iam.uamuar.dto.ApplicationPicDto.PermissionsDto;
 import id.telin.iam.uamuar.dto.ApplicationPicRequest;
 import id.telin.iam.uamuar.dto.ApplicationPicRequest.StepInput;
@@ -27,6 +28,26 @@ public class ApplicationPicService {
 
     public ApplicationPicService(ApplicationPicRepository repository) {
         this.repository = repository;
+    }
+
+    public ApplicationPicListResponse listPics(String module, ActorContext actor) {
+        List<ApplicationPicDto> all = repository.findAllByTenant(actor.tenantDomain());
+        String filter = module != null ? module.trim().toUpperCase() : "";
+        List<ApplicationPicDto> filtered = new ArrayList<>();
+        for (ApplicationPicDto dto : all) {
+            if ("UAM".equals(filter)) {
+                if (dto.drafterUAM() != null && !dto.drafterUAM().isBlank() && dto.aoSteps() != null && !dto.aoSteps().isEmpty()) {
+                    filtered.add(dto);
+                }
+            } else if ("UAR".equals(filter)) {
+                if (dto.drafterUAR() != null && !dto.drafterUAR().isBlank() && dto.bpoSteps() != null && !dto.bpoSteps().isEmpty()) {
+                    filtered.add(dto);
+                }
+            } else {
+                filtered.add(dto);
+            }
+        }
+        return new ApplicationPicListResponse(filtered.size(), filtered);
     }
 
     public ApplicationPicDto getPic(String applicationId, ActorContext actor) {

@@ -1,6 +1,7 @@
 package id.telin.iam.uamuar.resource;
 
 import id.telin.iam.uamuar.dto.ApplicationPicDto;
+import id.telin.iam.uamuar.dto.ApplicationPicDto.ApplicationPicListResponse;
 import id.telin.iam.uamuar.dto.ApplicationPicRequest;
 import id.telin.iam.uamuar.dto.PicHistoryResponse;
 import id.telin.iam.uamuar.security.ActorContext;
@@ -20,7 +21,7 @@ import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
-@Path("/applications/{applicationId}/pic")
+@Path("/applications")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 public class ApplicationPicResource {
@@ -28,6 +29,18 @@ public class ApplicationPicResource {
     private final ApplicationPicService service = new ApplicationPicService();
 
     @GET
+    @Path("/pic")
+    public Response listPics(
+        @QueryParam("module") String module,
+        @Context HttpServletRequest request
+    ) {
+        ActorContext actor = ActorContextResolver.requireActor(request);
+        ApplicationPicListResponse response = service.listPics(module, actor);
+        return Response.ok(response).build();
+    }
+
+    @GET
+    @Path("/{applicationId}/pic")
     public Response getPic(
         @PathParam("applicationId") String applicationId,
         @Context HttpServletRequest request
@@ -38,6 +51,7 @@ public class ApplicationPicResource {
     }
 
     @PUT
+    @Path("/{applicationId}/pic")
     public Response putPic(
         @PathParam("applicationId") String applicationId,
         ApplicationPicRequest body,
@@ -49,7 +63,7 @@ public class ApplicationPicResource {
     }
 
     @GET
-    @Path("/history")
+    @Path("/{applicationId}/pic/history")
     public Response getHistory(
         @PathParam("applicationId") String applicationId,
         @QueryParam("page") @DefaultValue("0") int page,

@@ -1,15 +1,20 @@
-/** Application responsibility prototype. UI permission controls are demonstration only. */
+/** Application responsibility configuration persisted via /api/uam-uar/v1/applications/{id}/pic. */
+import { AsgardeoSPAClient, HttpClientInstance } from "@asgardeo/auth-react";
 import Box from "@oxygen-ui/react/Box";
 import Chip from "@oxygen-ui/react/Chip";
 import Typography from "@oxygen-ui/react/Typography";
+import { store } from "@wso2is/admin.core.v1/store";
+import { RoleManagementUtils } from "@wso2is/admin.roles.v2/utils/role-management-utils";
+import { useUsersList } from "@wso2is/admin.users.v1/api";
+import { UserBasicInterface } from "@wso2is/admin.users.v1/models/user";
+import { HttpMethods } from "@wso2is/core/models";
 import { Hint } from "@wso2is/react-components";
-import React, { FunctionComponent, ReactElement, useEffect, useState } from "react";
+import React, { FunctionComponent, ReactElement, useEffect, useMemo, useState } from "react";
 import { Button, Form, Header, Message, Segment, Table } from "semantic-ui-react";
 import {
     ApprovalStep,
     PICAssignment,
     PICChange,
-    PICPermissionMode,
     PICUser,
     PeriodType,
     assignmentFingerprint,
@@ -26,42 +31,132 @@ import {
     isUARSectionTouched,
     moveApprovalStep,
     picUserLabel,
-    readPICAssignment,
     removeApprovalStep
 } from "./application-pic-model";
 import ApplicationPICUserPicker from "./application-pic-user-picker";
 
-interface PICPermissionPreviewProps {
-    mode: PICPermissionMode;
-    onChange: (mode: PICPermissionMode) => void;
+interface ApiApprovalStepInterface {
+    id: string;
+    stepOrder: number;
+    userId: string;
 }
 
-export const PICPermissionPreview: FunctionComponent<PICPermissionPreviewProps> = ({
-    mode,
-    onChange
-}: PICPermissionPreviewProps): ReactElement => (
-    <Segment secondary data-componentid="application-pic-permission-preview">
-        <Form>
-            <Form.Select
-                label="Tingkat akses tab UAM UAR"
-                aria-label="Tingkat akses tab UAM UAR"
-                value={mode}
-                options={[
-                    { key: "none", text: "Tanpa akses — tab disembunyikan", value: "none" },
-                    { key: "view", text: "Lihat saja", value: "view" },
-                    { key: "update", text: "Lihat dan ubah", value: "update" }
-                ]}
-                onChange={(_event: React.SyntheticEvent, data: { value?: unknown }): void =>
-                    onChange(data.value as PICPermissionMode)
-                }
-            />
-        </Form>
-        <Hint compact>Pilih tingkat akses untuk melihat tampilan tab sesuai hak pengguna.</Hint>
-    </Segment>
+interface ApiApplicationPicInterface {
+    applicationId: string;
+    tenantDomain: string;
+    version: number;
+    drafterUAM: string | null;
+    drafterUAR: string | null;
+    uamPeriodType: PeriodType;
+    uarPeriodType: PeriodType;
+    aoSteps: ApiApprovalStepInterface[];
+    bpoSteps: ApiApprovalStepInterface[];
+}
+
+interface ApiPicHistorySnapshotInterface {
+    drafterUAM?: string | null;
+    drafterUAR?: string | null;
+    uamPeriodType?: PeriodType;
+    uarPeriodType?: PeriodType;
+    aoSteps?: Array<{ stepOrder: number; userId: string }>;
+    bpoSteps?: Array<{ stepOrder: number; userId: string }>;
+}
+
+interface ApiPicHistoryItemInterface {
+    id: string;
+    changedAt: string;
+    oldSnapshot: ApiPicHistorySnapshotInterface | null;
+    newSnapshot: ApiPicHistorySnapshotInterface | null;
+}
+
+interface ApiPicHistoryResponseInterface {
+    total: number;
+    items: ApiPicHistoryItemInterface[];
+}
+
+const httpClient: HttpClientInstance = AsgardeoSPAClient.getInstance().httpRequest.bind(
+    AsgardeoSPAClient.getInstance()
 );
 
+const extractApiError = (err: unknown, fallback: string): string => {
+    const responseData: { message?: string } | undefined = (
+        err as { response?: { data?: { message?: string } } }
+    )?.response?.data;
+
+    return responseData?.message || fallback;
+};
+
+const toSnapshotSteps = (steps?: Array<{ stepOrder: number; userId: string }>): ApprovalStep[] =>
+    Array.isArray(steps)
+        ? steps.map(
+              (step: { stepOrder: number; userId: string }, idx: number): ApprovalStep => ({
+                  id: `hist-${step.stepOrder ?? idx + 1}`,
+                  userId: step.userId
+              })
+          )
+        : [];
+
+const mapApiHistory = (items?: ApiPicHistoryItemInterface[]): PICChange[] =>
+    Array.isArray(items)
+        ? items.map(
+              (entry: ApiPicHistoryItemInterface): PICChange => {
+                  const oldStepsAO: ApprovalStep[] = toSnapshotSteps(entry.oldSnapshot?.aoSteps);
+                  const newStepsAO: ApprovalStep[] = toSnapshotSteps(entry.newSnapshot?.aoSteps);
+                  const oldStepsBPO: ApprovalStep[] = toSnapshotSteps(entry.oldSnapshot?.bpoSteps);
+                  const newStepsBPO: ApprovalStep[] = toSnapshotSteps(entry.newSnapshot?.bpoSteps);
+
+                  return {
+                      newAO: newStepsAO[0]?.userId || "",
+                      newAOSteps: newStepsAO,
+                      newBPO: newStepsBPO[0]?.userId || "",
+                      newBPOSteps: newStepsBPO,
+                      newDrafterUAM: entry.newSnapshot?.drafterUAM || "",
+                      newDrafterUAR: entry.newSnapshot?.drafterUAR || "",
+                      newUamPeriodType: entry.newSnapshot?.uamPeriodType,
+                      newUarPeriodType: entry.newSnapshot?.uarPeriodType,
+                      oldAO: oldStepsAO[0]?.userId || "",
+                      oldAOSteps: oldStepsAO,
+                      oldBPO: oldStepsBPO[0]?.userId || "",
+                      oldBPOSteps: oldStepsBPO,
+                      oldDrafterUAM: entry.oldSnapshot?.drafterUAM || "",
+                      oldDrafterUAR: entry.oldSnapshot?.drafterUAR || "",
+                      oldUamPeriodType: entry.oldSnapshot?.uamPeriodType,
+                      oldUarPeriodType: entry.oldSnapshot?.uarPeriodType,
+                      time: entry.changedAt
+                  };
+              }
+          )
+        : [];
+
+const mapApiPicToAssignment = (
+    dto: ApiApplicationPicInterface,
+    history: PICChange[],
+    users: Record<string, PICUser>
+): PICAssignment => {
+    const aoSteps: ApprovalStep[] =
+        dto.aoSteps && dto.aoSteps.length > 0
+            ? dto.aoSteps.map((s: ApiApprovalStepInterface): ApprovalStep => ({ id: s.id, userId: s.userId }))
+            : [ { id: "ao-initial", userId: "" } ];
+    const bpoSteps: ApprovalStep[] =
+        dto.bpoSteps && dto.bpoSteps.length > 0
+            ? dto.bpoSteps.map((s: ApiApprovalStepInterface): ApprovalStep => ({ id: s.id, userId: s.userId }))
+            : [ { id: "bpo-initial", userId: "" } ];
+
+    return {
+        ao: aoSteps[0]?.userId || "",
+        aoSteps,
+        bpo: bpoSteps[0]?.userId || "",
+        bpoSteps,
+        drafterUAM: dto.drafterUAM || "",
+        drafterUAR: dto.drafterUAR || "",
+        history,
+        uamPeriodType: dto.uamPeriodType === "MONTHLY" ? "MONTHLY" : "QUARTERLY",
+        uarPeriodType: dto.uarPeriodType === "QUARTERLY" ? "QUARTERLY" : "MONTHLY",
+        users
+    };
+};
+
 interface ApplicationPICProps {
-    storageKey: string;
     applicationId: string;
     canView: boolean;
     canUpdate: boolean;
@@ -77,31 +172,105 @@ const positions: { key: PositionKey; label: string }[] = [
 ];
 
 const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
-    storageKey,
     applicationId,
     canView,
     canUpdate
 }: ApplicationPICProps): ReactElement => {
     const [saved, setSaved] = useState<PICAssignment>(emptyAssignment);
     const [draft, setDraft] = useState<PICAssignment>(emptyAssignment);
+    const [version, setVersion] = useState<number>(0);
     const [loaded, setLoaded] = useState<boolean>(false);
+    const [saving, setSaving] = useState<boolean>(false);
     const [error, setError] = useState<string>("");
     const [notice, setNotice] = useState<string>("");
 
+    const { data: usersListData } = useUsersList(100, 1, null, "userName,name", null, null);
+
+    const directoryUsers: Record<string, PICUser> = useMemo((): Record<string, PICUser> => {
+        const map: Record<string, PICUser> = {};
+        const list: UserBasicInterface[] = Array.isArray(usersListData?.Resources) ? usersListData.Resources : [];
+
+        for (const u of list) {
+            if (!u?.id) {
+                continue;
+            }
+            map[u.id] = {
+                displayName:
+                    RoleManagementUtils.getNameToDisplayOfUser(u)
+                    || RoleManagementUtils.getUserUsername(u)
+                    || u.userName,
+                id: u.id,
+                userName: u.userName
+            };
+        }
+
+        return map;
+    }, [ usersListData ]);
+
     useEffect((): void => {
+        if (Object.keys(directoryUsers).length === 0) {
+            return;
+        }
+        setSaved((cur: PICAssignment): PICAssignment => ({ ...cur, users: { ...directoryUsers, ...cur.users } }));
+        setDraft((cur: PICAssignment): PICAssignment => ({ ...cur, users: { ...directoryUsers, ...cur.users } }));
+    }, [ directoryUsers ]);
+
+    useEffect((): (() => void) => {
+        let active: boolean = true;
+        const serverHost: string = store.getState().config.deployment.serverHost;
+        const encodedId: string = encodeURIComponent(applicationId);
+
         setLoaded(false);
         setError("");
         setNotice("");
-        try {
-            const value: PICAssignment = readPICAssignment(window.localStorage.getItem(storageKey));
 
-            setSaved(value);
-            setDraft(value);
-            setLoaded(true);
-        } catch {
-            setError("Mapping browser tidak dapat dibaca. Data lama tidak ditimpa.");
-        }
-    }, [storageKey]);
+        const loadFromApi = async (): Promise<void> => {
+            try {
+                const [ picRes, histRes ] = await Promise.all([
+                    httpClient({
+                        headers: { Accept: "application/json" },
+                        method: HttpMethods.GET,
+                        url: `${serverHost}/api/uam-uar/v1/applications/${encodedId}/pic`
+                    }),
+                    httpClient({
+                        headers: { Accept: "application/json" },
+                        method: HttpMethods.GET,
+                        url: `${serverHost}/api/uam-uar/v1/applications/${encodedId}/pic/history?page=0&limit=50`
+                    })
+                ]);
+
+                if (!active) {
+                    return;
+                }
+                const dto: ApiApplicationPicInterface = picRes.data as ApiApplicationPicInterface;
+                const histData: ApiPicHistoryResponseInterface = histRes.data as ApiPicHistoryResponseInterface;
+                const mappedHistory: PICChange[] = mapApiHistory(histData?.items);
+                const next: PICAssignment = mapApiPicToAssignment(dto, mappedHistory, { ...directoryUsers });
+
+                setVersion(dto.version ?? 0);
+                setSaved(next);
+                setDraft(next);
+                setLoaded(true);
+            } catch (err: unknown) {
+                if (!active) {
+                    return;
+                }
+                setError(
+                    extractApiError(
+                        err,
+                        "Gagal memuat konfigurasi PIC dari backend API (/api/uam-uar/v1/applications/{id}/pic)."
+                    )
+                );
+                setLoaded(true);
+            }
+        };
+
+        void loadFromApi();
+
+        return (): void => {
+            active = false;
+        };
+    }, [ applicationId ]);
 
     useEffect((): void => {
         if (!canUpdate) {
@@ -150,8 +319,8 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         setNotice("");
     };
 
-    const save = (): void => {
-        if (!canView || !canUpdate || !loaded || !changed) {
+    const save = async (): Promise<void> => {
+        if (!canView || !canUpdate || !loaded || !changed || saving) {
             return;
         }
         setError("");
@@ -169,44 +338,59 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
 
             return;
         }
-        try {
-            if (JSON.stringify(readPICAssignment(window.localStorage.getItem(storageKey))) !== JSON.stringify(saved)) {
-                setError("Mapping berubah di tab browser lain. Buka ulang tab UAM UAR sebelum menyimpan.");
 
-                return;
-            }
-            const next: PICAssignment = {
-                ...draft,
-                history: [
-                    {
-                        newAO: draft.ao,
-                        newAOSteps: draft.aoSteps,
-                        newBPO: draft.bpo,
-                        newBPOSteps: draft.bpoSteps,
-                        newDrafterUAM: draft.drafterUAM,
-                        newDrafterUAR: draft.drafterUAR,
-                        newUamPeriodType: draft.uamPeriodType,
-                        newUarPeriodType: draft.uarPeriodType,
-                        oldAO: saved.ao,
-                        oldAOSteps: saved.aoSteps,
-                        oldBPO: saved.bpo,
-                        oldBPOSteps: saved.bpoSteps,
-                        oldDrafterUAM: saved.drafterUAM,
-                        oldDrafterUAR: saved.drafterUAR,
-                        oldUamPeriodType: saved.uamPeriodType,
-                        oldUarPeriodType: saved.uarPeriodType,
-                        time: new Date().toISOString()
-                    },
-                    ...saved.history
-                ]
+        setSaving(true);
+        try {
+            const serverHost: string = store.getState().config.deployment.serverHost;
+            const encodedId: string = encodeURIComponent(applicationId);
+            const payload: Record<string, unknown> = {
+                aoSteps: draft.aoSteps
+                    .filter((s: ApprovalStep): boolean => Boolean(s.userId))
+                    .map((s: ApprovalStep, idx: number): { stepOrder: number; userId: string } => ({
+                        stepOrder: idx + 1,
+                        userId: s.userId
+                    })),
+                bpoSteps: draft.bpoSteps
+                    .filter((s: ApprovalStep): boolean => Boolean(s.userId))
+                    .map((s: ApprovalStep, idx: number): { stepOrder: number; userId: string } => ({
+                        stepOrder: idx + 1,
+                        userId: s.userId
+                    })),
+                drafterUAM: draft.drafterUAM || null,
+                drafterUAR: draft.drafterUAR || null,
+                uamPeriodType: draft.uamPeriodType,
+                uarPeriodType: draft.uarPeriodType,
+                version
             };
 
-            window.localStorage.setItem(storageKey, JSON.stringify(next));
+            const saveRes = await httpClient({
+                data: payload,
+                headers: {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json"
+                },
+                method: HttpMethods.PUT,
+                url: `${serverHost}/api/uam-uar/v1/applications/${encodedId}/pic`
+            });
+            const histRes = await httpClient({
+                headers: { Accept: "application/json" },
+                method: HttpMethods.GET,
+                url: `${serverHost}/api/uam-uar/v1/applications/${encodedId}/pic/history?page=0&limit=50`
+            });
+
+            const savedDto: ApiApplicationPicInterface = saveRes.data as ApiApplicationPicInterface;
+            const histData: ApiPicHistoryResponseInterface = histRes.data as ApiPicHistoryResponseInterface;
+            const mergedUsers: Record<string, PICUser> = { ...directoryUsers, ...draft.users };
+            const next: PICAssignment = mapApiPicToAssignment(savedDto, mapApiHistory(histData?.items), mergedUsers);
+
+            setVersion(savedDto.version ?? version + 1);
             setSaved(next);
             setDraft(next);
-            setNotice("Pengaturan penanggung jawab dan periode UAM UAR berhasil disimpan.");
-        } catch {
-            setError("Gagal menyimpan mapping. Perubahan belum disimpan.");
+            setNotice("Pengaturan penanggung jawab dan periode UAM UAR berhasil disimpan ke database.");
+        } catch (err: unknown) {
+            setError(extractApiError(err, "Gagal menyimpan konfigurasi PIC ke database. Perubahan belum disimpan."));
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -591,7 +775,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                 </Segment>
                 {canUpdate && (
                     <div style={{ marginTop: 20 }}>
-                        <Button type="submit" primary disabled={!loaded || !changed || !complete}>
+                        <Button type="submit" primary loading={saving} disabled={!loaded || !changed || !complete || saving}>
                             Simpan
                         </Button>
                         <Button

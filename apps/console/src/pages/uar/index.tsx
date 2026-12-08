@@ -16,72 +16,53 @@ import TableRow from "@oxygen-ui/react/TableRow";
 import TextField from "@oxygen-ui/react/TextField";
 import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
-import { useGetApplication } from "@wso2is/admin.applications.v1/api/use-get-application";
 import {
     ActivePeriodInfoInterface,
-    ApprovalStep,
-    PICAssignment,
     formatPeriodType,
     getActivePeriodInfo,
-    isUARConfigured,
-    matchesActivePeriod,
-    picStorageKey,
-    picUserLabel,
-    readPICAssignment
+    matchesActivePeriod
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { ApplicationListItemInterface } from "@wso2is/admin.applications.v1/models/application";
 import { AppState } from "@wso2is/admin.core.v1/store";
-import useGetRolesList from "@wso2is/admin.roles.v2/api/use-get-roles-list";
-import { RoleAudienceTypes } from "@wso2is/admin.roles.v2/constants/role-constants";
-import { BasicRoleInterface } from "@wso2is/admin.roles.v2/models/roles";
-import { IdentifiableComponentInterface, RolesInterface } from "@wso2is/core/models";
+import { RoleManagementUtils } from "@wso2is/admin.roles.v2/utils/role-management-utils";
+import { useUsersList } from "@wso2is/admin.users.v1/api";
+import { UserBasicInterface } from "@wso2is/admin.users.v1/models/user";
+import { IdentifiableComponentInterface } from "@wso2is/core/models";
 import { Hint } from "@wso2is/react-components";
-import React, { ChangeEvent, FunctionComponent, ReactElement, useMemo, useState } from "react";
+import React, { ChangeEvent, FunctionComponent, ReactElement, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import {
+    ApiApplicationPicDtoInterface,
     DEFAULT_ROWS_PER_PAGE,
-    Role,
     clampPage,
     computeSlaDueDate
 } from "../uam/model";
 import { CompactTableContainer } from "../uam/styles";
 import TablePaginationBar from "../uam/table-pagination-bar";
 import {
-    AccessItemInterface,
     GeneralVariableLoVInterface,
-    HistoryInterface,
     ItemStatus,
-    ReviewRequestInterface,
-    UARItemRevisionDiffInterface,
-    UARStoreInterface,
-    appendUARRevisionLog,
-    applyUARAction,
-    canEditUARItem,
-    canEditUARRequest,
-    diffUARItems,
-    getFollowUpActionSpec,
-    getUarFollowUpActionLoV,
-    populateItemsFromUAM,
-    readUARStore,
-    requestStatus,
-    resolveFollowUpActionCode,
-    uarCampaignCsv,
-    validateUARItemForSubmit,
-    writeUARStore
+    UarApprovalLogApiInterface,
+    UarCampaignSummaryApiInterface,
+    UarItemUpdatePayloadInterface,
+    UarReviewItemApiInterface,
+    createUarCampaignApi,
+    extractUarApiError,
+    fetchUarCsvApi,
+    patchUarItemsApi,
+    performUarActionApi,
+    useConfiguredUarPics,
+    useUarCampaignItems,
+    useUarCampaigns,
+    useUarFollowUpActionLoV
 } from "./model";
 import { Cards, Content, Panel, Row } from "./styles";
 
 interface ConfiguredUARAppInterface {
     id: string;
     name: string;
-    pic: PICAssignment;
-}
-
-interface ActorOptionInterface {
-    key: string;
-    label: string;
-    role: "DRAFTER_UAR" | "BPO";
-    step: number;
+    clientId?: string;
+    pic: ApiApplicationPicDtoInterface;
 }
 
 const statusColor = (status: ItemStatus): "default" | "warning" | "error" | "success" =>
@@ -94,13 +75,10 @@ const statusColor = (status: ItemStatus): "default" | "warning" | "error" | "suc
                 : "default";
 
 const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElement => {
-    const tenantDomain: string = useSelector((state: AppState) => state.auth.tenantDomain);
-    const consoleBasePath: string = window.location.pathname.replace(/\/(uam|uar|executive-summary)(\/.*)?$/, "");
+    const currentUserId: string = useSelector((state: AppState) => state.profile.profileInfo.id) || "";
 
-    const [ store, setStore ] = useState<UARStoreInterface>(readUARStore);
     const [ appId, setAppId ] = useState<string>("");
-    const [ actorKey, setActorKey ] = useState<string>("DRAFTER:0");
-    const [ requestId, setRequestId ] = useState<string>("");
+    const [ campaignId, setCampaignId ] = useState<string>("");
     const [ search, setSearch ] = useState<string>("");
     const [ userSearch, setUserSearch ] = useState<string>("");
     const [ accountFilter, setAccountFilter ] = useState<string>("All");
@@ -110,13 +88,13 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     const [ itemRowsPerPage, setItemRowsPerPage ] = useState<number>(DEFAULT_ROWS_PER_PAGE);
     const [ selected, setSelected ] = useState<string[]>([]);
     const [ bulkFollowUpCode, setBulkFollowUpCode ] = useState<string>("");
-    const [ turnBaseline, setTurnBaseline ] = useState<{ items: AccessItemInterface[]; key: string }>({
-        items: [],
-        key: ""
-    });
-    const [ actionModal, setActionModal ] = useState<"" | "SUBMIT" | "APPROVE" | "RETURN">("");
+    const [ draftEdits, setDraftEdits ] = useState<Record<string, UarItemUpdatePayloadInterface>>({});
+    const [ draftNde, setDraftNde ] = useState<string>("");
+    const [ actionModal, setActionModal ] = useState<"" | "SUBMIT" | "RESUBMIT" | "APPROVE" | "RETURN">("");
     const [ remarks, setRemarks ] = useState<string>("");
     const [ message, setMessage ] = useState<string>("");
+    const [ errorMessage, setErrorMessage ] = useState<string>("");
+    const [ submitting, setSubmitting ] = useState<boolean>(false);
 
     const { data: applicationList, isLoading: isApplicationListLoading } = useApplicationList(
         "advancedConfigurations,templateId,clientId,issuer",
@@ -127,112 +105,129 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         true
     );
 
-    const { data: appDetail, isLoading: isAppDetailLoading } = useGetApplication(appId, Boolean(appId));
-    const allowedAudience: RoleAudienceTypes =
-        appDetail?.associatedRoles?.allowedAudience ?? RoleAudienceTypes.APPLICATION;
-    const shouldFetchAppRoles: boolean =
-        Boolean(appId) && !isAppDetailLoading && allowedAudience === RoleAudienceTypes.APPLICATION;
-    const { data: appRolesData } = useGetRolesList(
-        100,
-        1,
-        appId ? `audience.value eq ${appId}` : undefined,
-        "users,groups,permissions,associatedApplications",
-        shouldFetchAppRoles
-    );
+    const {
+        data: configuredPicsResponse,
+        isLoading: isConfiguredPicsLoading,
+        error: configuredPicsError,
+        mutate: mutateConfiguredPics
+    } = useConfiguredUarPics(true);
 
-    const liveRoles: Role[] = useMemo((): Role[] => {
-        if (!appId) {
-            return [];
-        }
-        const associated: Role[] = (appDetail?.associatedRoles?.roles ?? [])
-            .filter((role: BasicRoleInterface): boolean => Boolean(role.id))
-            .map((role: BasicRoleInterface): Role => ({ id: role.id, name: role.name || role.id }));
-
-        if (allowedAudience === RoleAudienceTypes.ORGANIZATION) {
-            return associated;
-        }
-        const scimRoles: Role[] = (appRolesData?.Resources ?? [])
-            .filter((role: RolesInterface): boolean => Boolean(role.id) && Boolean(role.displayName))
-            .map((role: RolesInterface): Role => ({ id: role.id, name: role.displayName }));
-
-        return scimRoles.length > 0 ? scimRoles : associated;
-    }, [ allowedAudience, appDetail, appId, appRolesData ]);
+    const { data: lovResponse } = useUarFollowUpActionLoV(true);
+    const { data: usersListData } = useUsersList(100, 1, null, "userName,name", null, null);
 
     const followUpOptions: GeneralVariableLoVInterface[] = useMemo(
-        (): GeneralVariableLoVInterface[] => getUarFollowUpActionLoV(),
-        []
+        (): GeneralVariableLoVInterface[] => lovResponse?.items ?? [],
+        [ lovResponse ]
     );
+
+    const lovByCode: Map<string, GeneralVariableLoVInterface> = useMemo(
+        (): Map<string, GeneralVariableLoVInterface> =>
+            new Map(
+                followUpOptions.map((opt: GeneralVariableLoVInterface): [string, GeneralVariableLoVInterface] => [
+                    opt.variableCode,
+                    opt
+                ])
+            ),
+        [ followUpOptions ]
+    );
+
+    const userLabels: Record<string, string> = useMemo((): Record<string, string> => {
+        const map: Record<string, string> = {};
+        const list: UserBasicInterface[] = Array.isArray(usersListData?.Resources) ? usersListData.Resources : [];
+
+        for (const u of list) {
+            if (!u?.id) {
+                continue;
+            }
+            map[u.id] =
+                RoleManagementUtils.getNameToDisplayOfUser(u)
+                || RoleManagementUtils.getUserUsername(u)
+                || u.userName;
+        }
+
+        return map;
+    }, [ usersListData ]);
+
+    const resolveUserLabel = (userId?: string | null): string =>
+        !userId ? "Belum ditetapkan" : userLabels[userId] || userId;
 
     const configuredApps: ConfiguredUARAppInterface[] = useMemo((): ConfiguredUARAppInterface[] => {
         const apps: ApplicationListItemInterface[] = applicationList?.applications ?? [];
+        const picItems: ApiApplicationPicDtoInterface[] = configuredPicsResponse?.items ?? [];
+        const picByAppId: Map<string, ApiApplicationPicDtoInterface> = new Map(
+            picItems.map((pic: ApiApplicationPicDtoInterface): [string, ApiApplicationPicDtoInterface] => [
+                pic.applicationId,
+                pic
+            ])
+        );
         const result: ConfiguredUARAppInterface[] = [];
 
         for (const item of apps) {
             if (!item.id) {
                 continue;
             }
-            try {
-                const key: string = picStorageKey(tenantDomain, item.id, `${consoleBasePath}/applications`);
-                const pic: PICAssignment = readPICAssignment(window.localStorage.getItem(key));
+            const pic: ApiApplicationPicDtoInterface | undefined = picByAppId.get(item.id);
 
-                if (isUARConfigured(pic)) {
-                    result.push({ id: item.id, name: item.name, pic });
-                }
-            } catch {
-                // Skip invalid entry
+            if (pic && pic.drafterUAR && pic.bpoSteps.length > 0) {
+                result.push({
+                    clientId: item.clientId,
+                    id: item.id,
+                    name: item.name,
+                    pic
+                });
             }
         }
 
         return result;
-    }, [ applicationList, consoleBasePath, tenantDomain ]);
+    }, [ applicationList, configuredPicsResponse ]);
 
     const selectedApp: ConfiguredUARAppInterface | undefined = configuredApps.find(
         (entry: ConfiguredUARAppInterface): boolean => entry.id === appId
     );
 
-    const persistStore = (updater: (current: UARStoreInterface) => UARStoreInterface): void => {
-        setStore((current: UARStoreInterface): UARStoreInterface => {
-            const next: UARStoreInterface = updater(current);
+    const {
+        data: campaignsResponse,
+        isLoading: isCampaignsLoading,
+        error: campaignsError,
+        mutate: mutateCampaigns
+    } = useUarCampaigns(appId, Boolean(selectedApp));
 
-            writeUARStore(next);
+    const {
+        data: campaignItemsResponse,
+        isLoading: isItemsLoading,
+        error: itemsError,
+        mutate: mutateCampaignItems
+    } = useUarCampaignItems(campaignId, Boolean(selectedApp && campaignId));
 
-            return next;
-        });
-    };
+    const appRequests: UarCampaignSummaryApiInterface[] = campaignsResponse?.items ?? [];
+    const activeCampaign: UarCampaignSummaryApiInterface | undefined = campaignItemsResponse?.campaign;
+    const rawItems: UarReviewItemApiInterface[] = campaignItemsResponse?.items ?? [];
+    const history: UarApprovalLogApiInterface[] = campaignItemsResponse?.history ?? [];
 
-    const actorOptions: ActorOptionInterface[] = useMemo((): ActorOptionInterface[] => {
-        if (!selectedApp) {
-            return [ { key: "DRAFTER:0", label: "Drafter UAR", role: "DRAFTER_UAR", step: 0 } ];
+    useEffect((): void => {
+        setDraftNde(activeCampaign?.ndeNumber || "");
+        setDraftEdits({});
+    }, [ activeCampaign?.id, activeCampaign?.updatedAt, activeCampaign?.ndeNumber ]);
+
+    const isCurrentUserDrafter: boolean = Boolean(
+        selectedApp && currentUserId && selectedApp.pic.drafterUAR === currentUserId
+    );
+    const currentUserBpoStep: number = useMemo((): number => {
+        if (!selectedApp || !currentUserId) {
+            return 0;
         }
-        const { pic } = selectedApp;
+        const matched = selectedApp.pic.bpoSteps.find(
+            (step: { stepOrder: number; userId: string }): boolean => step.userId === currentUserId
+        );
 
-        return [
-            {
-                key: "DRAFTER:0",
-                label: `Drafter UAR · ${picUserLabel(pic.drafterUAR, pic.users)}`,
-                role: "DRAFTER_UAR",
-                step: 0
-            },
-            ...pic.bpoSteps.map((step: ApprovalStep, idx: number): ActorOptionInterface => ({
-                key: `BPO:${idx + 1}`,
-                label: `BPO ${idx + 1} · ${picUserLabel(step.userId, pic.users)}`,
-                role: "BPO",
-                step: idx + 1
-            }))
-        ];
-    }, [ selectedApp ]);
+        return matched ? matched.stepOrder : 0;
+    }, [ currentUserId, selectedApp ]);
 
-    const activeActor: ActorOptionInterface = actorOptions.find(
-        (option: ActorOptionInterface): boolean => option.key === actorKey
-    ) ?? actorOptions[0];
-
-    const appRequests: ReviewRequestInterface[] = store.campaigns.filter(
-        (entry: ReviewRequestInterface): boolean => entry.application === appId
-    );
-
-    const request: ReviewRequestInterface | undefined = appRequests.find(
-        (entry: ReviewRequestInterface): boolean => entry.id === requestId
-    );
+    const currentUserRoleLabel: string = isCurrentUserDrafter
+        ? "Drafter UAR"
+        : currentUserBpoStep > 0
+            ? `BPO ${currentUserBpoStep}`
+            : "Viewer";
 
     const activePeriod: ActivePeriodInfoInterface | null = selectedApp
         ? getActivePeriodInfo(selectedApp.pic.uarPeriodType)
@@ -248,54 +243,80 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     const hasActivePeriodCampaign: boolean = Boolean(
         activePeriod &&
         appRequests.some(
-            (entry: ReviewRequestInterface): boolean =>
-                matchesActivePeriod(entry.year, entry.period, activePeriod)
+            (entry: UarCampaignSummaryApiInterface): boolean =>
+                matchesActivePeriod(entry.reviewYear, entry.reviewPeriod, activePeriod)
         )
     );
 
-    const currentTurnKey: string = request ? `${request.id}:${activeActor.key}` : "";
-    const effectiveBaselineItems: AccessItemInterface[] =
-        turnBaseline.key === currentTurnKey ? turnBaseline.items : (request?.items ?? []);
+    const mergedItems: UarReviewItemApiInterface[] = useMemo(
+        (): UarReviewItemApiInterface[] =>
+            rawItems.map((item: UarReviewItemApiInterface): UarReviewItemApiInterface => {
+                const patch: UarItemUpdatePayloadInterface | undefined = draftEdits[item.id];
 
-    const canEditCampaign: boolean = canEditUARRequest(request, activeActor);
+                if (!patch) {
+                    return item;
+                }
+                const nextCode: string = patch.followUpActionCode ?? item.followUpActionCode;
+                const nextSpec: GeneralVariableLoVInterface | undefined = lovByCode.get(nextCode);
 
-    const eligible: AccessItemInterface[] = request?.items.filter((item: AccessItemInterface): boolean =>
-        canEditUARItem(item, activeActor)
-    ) ?? [];
-
-    const pendingRevisionDiff: UARItemRevisionDiffInterface | null = useMemo(
-        (): UARItemRevisionDiffInterface | null =>
-            request ? diffUARItems(effectiveBaselineItems, request.items, activeActor) : null,
-        [ activeActor, effectiveBaselineItems, request ]
+                return {
+                    ...item,
+                    actionType: patch.actionType ?? item.actionType,
+                    followUpActionCode: nextCode,
+                    justification: patch.justification ?? item.justification,
+                    recommendation: nextSpec?.variableLabel ?? item.recommendation,
+                    supportingDocRef: patch.supportingDocRef ?? item.supportingDocRef,
+                    supportingDocValidUntil: patch.supportingDocValidUntil ?? item.supportingDocValidUntil,
+                    targetRoleName: patch.targetRoleName ?? item.targetRoleName
+                };
+            }),
+        [ draftEdits, lovByCode, rawItems ]
     );
 
+    const eligible: UarReviewItemApiInterface[] = useMemo(
+        (): UarReviewItemApiInterface[] => mergedItems.filter((item: UarReviewItemApiInterface): boolean => item.canEditItem),
+        [ mergedItems ]
+    );
+
+    const canEditCampaign: boolean = Boolean(campaignItemsResponse?.canEditCampaign);
     const editableMetadata: boolean = Boolean(
-        activeActor.role === "DRAFTER_UAR" &&
-        request &&
-        request.items.every((item: AccessItemInterface): boolean => item.currentBpoStep === 0)
+        isCurrentUserDrafter
+        && activeCampaign
+        && rawItems.every((item: UarReviewItemApiInterface): boolean => item.currentBpoStep === 0)
     );
+
+    const pendingUpdatesList: UarItemUpdatePayloadInterface[] = useMemo(
+        (): UarItemUpdatePayloadInterface[] => Object.values(draftEdits),
+        [ draftEdits ]
+    );
+    const hasPendingMetaChange: boolean = Boolean(
+        editableMetadata && activeCampaign && draftNde.trim() !== (activeCampaign.ndeNumber || "").trim()
+    );
+    const hasPendingChanges: boolean = pendingUpdatesList.length > 0 || hasPendingMetaChange;
 
     const roleCountByUser: Record<string, number> = useMemo((): Record<string, number> => {
         const counts: Record<string, number> = {};
 
-        for (const item of request?.items ?? []) {
+        for (const item of mergedItems) {
             counts[item.targetUserId] = (counts[item.targetUserId] ?? 0) + 1;
         }
 
         return counts;
-    }, [ request?.items ]);
+    }, [ mergedItems ]);
 
-    const filteredCampaigns: ReviewRequestInterface[] = useMemo(
-        (): ReviewRequestInterface[] =>
-            appRequests.filter((entry: ReviewRequestInterface): boolean =>
-                `${entry.id} ${entry.name} ${entry.nde}`.toLowerCase().includes(search.toLowerCase())
+    const filteredCampaigns: UarCampaignSummaryApiInterface[] = useMemo(
+        (): UarCampaignSummaryApiInterface[] =>
+            appRequests.filter((entry: UarCampaignSummaryApiInterface): boolean =>
+                `${entry.campaignCode} ${entry.name} ${entry.ndeNumber || ""}`
+                    .toLowerCase()
+                    .includes(search.toLowerCase())
             ),
         [ appRequests, search ]
     );
 
     const safeCampaignPage: number = clampPage(campaignPage, filteredCampaigns.length, campaignRowsPerPage);
-    const paginatedCampaigns: ReviewRequestInterface[] = useMemo(
-        (): ReviewRequestInterface[] =>
+    const paginatedCampaigns: UarCampaignSummaryApiInterface[] = useMemo(
+        (): UarCampaignSummaryApiInterface[] =>
             filteredCampaigns.slice(
                 safeCampaignPage * campaignRowsPerPage,
                 (safeCampaignPage + 1) * campaignRowsPerPage
@@ -303,224 +324,206 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         [ campaignRowsPerPage, filteredCampaigns, safeCampaignPage ]
     );
 
-    const filteredItems: AccessItemInterface[] = request?.items.filter((item: AccessItemInterface): boolean =>
-        `${item.user} ${item.email} ${item.role} ${item.unit} ${item.nik}`
-            .toLowerCase()
-            .includes(userSearch.toLowerCase()) &&
-        (accountFilter === "All" || item.status === accountFilter)
-    ) ?? [];
+    const filteredItems: UarReviewItemApiInterface[] = useMemo(
+        (): UarReviewItemApiInterface[] =>
+            mergedItems.filter((item: UarReviewItemApiInterface): boolean =>
+                `${item.user} ${item.email} ${item.role} ${item.unit || ""} ${item.nik || ""}`
+                    .toLowerCase()
+                    .includes(userSearch.toLowerCase()) &&
+                (accountFilter === "All" || item.status === accountFilter)
+            ),
+        [ accountFilter, mergedItems, userSearch ]
+    );
 
     const safeItemPage: number = clampPage(page, filteredItems.length, itemRowsPerPage);
-    const visibleItems: AccessItemInterface[] = filteredItems.slice(
+    const visibleItems: UarReviewItemApiInterface[] = filteredItems.slice(
         safeItemPage * itemRowsPerPage,
         (safeItemPage + 1) * itemRowsPerPage
     );
 
-    const updateCampaign = (next: ReviewRequestInterface): void => {
-        persistStore((current: UARStoreInterface): UARStoreInterface => ({
-            campaigns: current.campaigns.map((entry: ReviewRequestInterface): ReviewRequestInterface =>
-                entry.id === next.id ? next : entry
-            )
-        }));
-    };
-
-    const startCreate = (): void => {
-        if (!selectedApp || activeActor.role !== "DRAFTER_UAR") {
+    const startCreate = async (): Promise<void> => {
+        if (!selectedApp || !isCurrentUserDrafter || submitting) {
             return;
         }
-        const now: string = new Date().toISOString();
         const year: string = activePeriod?.year ?? String(new Date().getFullYear());
         const period: string = activePeriod?.period ?? String(new Date().getMonth() + 1).padStart(2, "0");
         const slaDueDate: string = computeSlaDueDate(year, period);
-        const id: string = `UAR-${year}-${period}-${String(store.campaigns.length + 1).padStart(3, "0")}`;
-        const created: ReviewRequestInterface = {
-            application: selectedApp.id,
-            applicationName: selectedApp.name,
-            createdAt: now,
-            due: slaDueDate,
-            history: [],
-            id,
-            items: [],
-            name: `Review akses ${selectedApp.name} — ${period} ${year}`,
-            nde: "",
-            period,
-            returnCount: 0,
-            slaDueDate,
-            totalBpoSteps: selectedApp.pic.bpoSteps.length,
-            updatedAt: now,
-            year
-        };
 
-        persistStore((current: UARStoreInterface): UARStoreInterface => ({
-            campaigns: [ created, ...current.campaigns ]
+        setSubmitting(true);
+        setErrorMessage("");
+        setMessage("");
+        try {
+            const created = await createUarCampaignApi({
+                applicationId: selectedApp.id,
+                clientId: selectedApp.clientId,
+                dueDate: slaDueDate,
+                name: `Review akses ${selectedApp.name} — ${period} ${year}`,
+                reviewPeriod: period,
+                reviewYear: year
+            });
+
+            await mutateCampaigns();
+            setCampaignId(created.id);
+            setSelected([]);
+            setDraftEdits({});
+            setPage(0);
+            setMessage(
+                `Campaign ${created.campaignCode} disimpan ke PostgreSQL (${created.populatedItemCount} baris User × Role).`
+            );
+        } catch (err: unknown) {
+            setErrorMessage(extractUarApiError(err, "Gagal membuat campaign UAR ke database."));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const patchLocalItem = (itemId: string, patch: Partial<UarItemUpdatePayloadInterface>): void => {
+        setDraftEdits((current: Record<string, UarItemUpdatePayloadInterface>): Record<string, UarItemUpdatePayloadInterface> => ({
+            ...current,
+            [itemId]: {
+                ...(current[itemId] ?? { itemId }),
+                ...patch,
+                itemId
+            }
         }));
-        setRequestId(id);
-        setSelected([]);
-        setPage(0);
-        setMessage(`Campaign ${id} dibuat. Klik "Populate Baseline dari UAM" untuk memuat daftar akses.`);
-    };
-
-    const captureTurnBaseline = (): void => {
-        if (!request || turnBaseline.key === currentTurnKey) {
-            return;
-        }
-        setTurnBaseline({
-            items: request.items.map((item: AccessItemInterface): AccessItemInterface => ({ ...item })),
-            key: currentTurnKey
-        });
-    };
-
-    const patchItem = (id: string, patch: Partial<AccessItemInterface>): void => {
-        if (!request) {
-            return;
-        }
-        const target: AccessItemInterface | undefined = request.items.find(
-            (item: AccessItemInterface): boolean => item.id === id
-        );
-
-        if (!canEditUARItem(target, activeActor)) {
-            return;
-        }
-        captureTurnBaseline();
-        updateCampaign({
-            ...request,
-            items: request.items.map((item: AccessItemInterface): AccessItemInterface =>
-                item.id === id ? { ...item, ...patch } : item
-            )
-        });
     };
 
     const applyBulkFollowUp = (): void => {
-        if (!request || !canEditCampaign || !selected.length || !bulkFollowUpCode) {
+        if (!canEditCampaign || !selected.length || !bulkFollowUpCode) {
             return;
         }
-        const nextSpec: GeneralVariableLoVInterface | undefined = getFollowUpActionSpec(bulkFollowUpCode);
+        const nextSpec: GeneralVariableLoVInterface | undefined = lovByCode.get(bulkFollowUpCode);
 
         if (!nextSpec) {
             return;
         }
-        const selectedSet: Set<string> = new Set(selected);
-        let updatedCount: number = 0;
+        const eligibleIds: Set<string> = new Set(eligible.map((i: UarReviewItemApiInterface): string => i.id));
+        let count: number = 0;
 
-        captureTurnBaseline();
-        const nextItems: AccessItemInterface[] = request.items.map(
-            (item: AccessItemInterface): AccessItemInterface => {
-                if (!selectedSet.has(item.id) || !canEditUARItem(item, activeActor)) {
-                    return item;
-                }
-                updatedCount += 1;
+        setDraftEdits((current: Record<string, UarItemUpdatePayloadInterface>): Record<string, UarItemUpdatePayloadInterface> => {
+            const next: Record<string, UarItemUpdatePayloadInterface> = { ...current };
 
-                return {
-                    ...item,
-                    actionType: nextSpec.extraConfig.directAppUserRemoval ? "DEACTIVATE_APP_USER" : "CERTIFY",
-                    followUpActionCode: nextSpec.variableCode,
-                    recommendation: nextSpec.variableLabel
-                };
-            }
-        );
-
-        if (updatedCount === 0) {
-            return;
-        }
-        updateCampaign({ ...request, items: nextItems });
-        setBulkFollowUpCode("");
-        setMessage(`${updatedCount} item diperbarui ke "${nextSpec.variableLabel}".`);
-    };
-
-    const saveRevisions = (): void => {
-        if (!request || !canEditCampaign || !pendingRevisionDiff) {
-            return;
-        }
-        const withRevision: ReviewRequestInterface = appendUARRevisionLog(request, effectiveBaselineItems, {
-            actorName: activeActor.label,
-            actorRole: activeActor.role,
-            actorStep: activeActor.step
-        });
-
-        updateCampaign(withRevision);
-        setTurnBaseline({ items: [], key: "" });
-        setMessage("Revisi item UAR disimpan dan dicatat pada riwayat.");
-    };
-
-    const confirmAction = (): void => {
-        if (!request || !actionModal || !selected.length) {
-            return;
-        }
-        if (actionModal === "SUBMIT" && (!request.name.trim() || !request.period.trim() || !request.year.trim())) {
-            setMessage("Lengkapi nama campaign, tahun, dan periode sebelum Submit.");
-
-            return;
-        }
-        if (actionModal === "SUBMIT" || actionModal === "APPROVE") {
-            for (const item of request.items) {
-                if (!selected.includes(item.id)) {
+            for (const id of selected) {
+                if (!eligibleIds.has(id)) {
                     continue;
                 }
-                const err: string | null = validateUARItemForSubmit(item, request.nde);
-
-                if (err) {
-                    setMessage(err);
-                    setActionModal("");
-
-                    return;
-                }
+                count += 1;
+                next[id] = {
+                    ...(next[id] ?? { itemId: id }),
+                    actionType: nextSpec.extraConfig.directAppUserRemoval ? "DEACTIVATE_APP_USER" : "CERTIFY",
+                    followUpActionCode: nextSpec.variableCode,
+                    itemId: id
+                };
             }
+
+            return next;
+        });
+
+        setBulkFollowUpCode("");
+        if (count > 0) {
+            setMessage(`${count} item diperbarui ke "${nextSpec.variableLabel}". Klik "Simpan Revisi" untuk menyimpan ke database.`);
+        }
+    };
+
+    const saveRevisions = async (): Promise<void> => {
+        if (!activeCampaign || !hasPendingChanges || submitting) {
+            return;
+        }
+        setSubmitting(true);
+        setErrorMessage("");
+        setMessage("");
+        try {
+            const res = await patchUarItemsApi(activeCampaign.id, {
+                ndeNumber: hasPendingMetaChange ? draftNde.trim() : undefined,
+                updates: pendingUpdatesList.length > 0 ? pendingUpdatesList : undefined
+            });
+
+            await Promise.all([ mutateCampaignItems(), mutateCampaigns() ]);
+            setDraftEdits({});
+            setMessage(`Revisi (${res.updatedCount} item) disimpan ke database PostgreSQL dan dicatat ke riwayat.`);
+        } catch (err: unknown) {
+            setErrorMessage(extractUarApiError(err, "Gagal menyimpan revisi item UAR ke database."));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const confirmAction = async (): Promise<void> => {
+        if (!activeCampaign || !actionModal || !selected.length || submitting) {
+            return;
         }
         if (actionModal === "RETURN" && !remarks.trim()) {
-            setMessage("Catatan alasan wajib diisi saat Return.");
+            setErrorMessage("Catatan alasan wajib diisi saat Return.");
 
             return;
         }
+        setSubmitting(true);
+        setErrorMessage("");
+        setMessage("");
+        try {
+            if (hasPendingMetaChange) {
+                await patchUarItemsApi(activeCampaign.id, { ndeNumber: draftNde.trim() });
+            }
+            const res = await performUarActionApi(activeCampaign.id, {
+                action: actionModal,
+                clientId: selectedApp?.clientId,
+                itemIds: selected,
+                itemUpdates: pendingUpdatesList.length > 0 ? pendingUpdatesList : undefined,
+                remarks: remarks.trim() || undefined
+            });
 
-        const withRevision: ReviewRequestInterface = appendUARRevisionLog(request, effectiveBaselineItems, {
-            actorName: activeActor.label,
-            actorRole: activeActor.role,
-            actorStep: activeActor.step
-        });
-
-        const updated: ReviewRequestInterface = applyUARAction(withRevision, {
-            action: actionModal,
-            actorName: activeActor.label,
-            actorRole: activeActor.role,
-            actorStep: activeActor.step,
-            itemIds: selected,
-            remarks
-        });
-
-        updateCampaign(updated);
-        setTurnBaseline({ items: [], key: "" });
-        setBulkFollowUpCode("");
-        setSelected([]);
-        setRemarks("");
-        setActionModal("");
-        setMessage(
-            actionModal === "RETURN"
-                ? `${selected.length} item dikembalikan ke ${
-                    activeActor.step === 1 ? "Drafter UAR" : `BPO ${activeActor.step - 1}`
-                }.`
-                : actionModal === "APPROVE"
-                    ? `${selected.length} item disetujui oleh ${activeActor.label}.`
-                    : `${selected.length} item diajukan ke BPO 1.`
-        );
+            await Promise.all([ mutateCampaignItems(), mutateCampaigns() ]);
+            setDraftEdits({});
+            setBulkFollowUpCode("");
+            setSelected([]);
+            setRemarks("");
+            setActionModal("");
+            setMessage(
+                actionModal === "RETURN"
+                    ? `${res.processedCount} item dikembalikan ke ${
+                        res.returnedToStep === 0 ? "Drafter UAR" : `BPO ${res.returnedToStep}`
+                    }.`
+                    : `${res.processedCount} item diproses (${actionModal}) — status campaign: ${res.campaignStatus}.`
+            );
+        } catch (err: unknown) {
+            setErrorMessage(extractUarApiError(err, `Gagal memproses aksi ${actionModal} ke database.`));
+            setActionModal("");
+        } finally {
+            setSubmitting(false);
+        }
     };
 
-    const exportCSV = (): void => {
-        if (!request) {
+    const exportCSV = async (): Promise<void> => {
+        if (!activeCampaign) {
             return;
         }
-        const url: string = URL.createObjectURL(
-            new Blob([ uarCampaignCsv(request) ], { type: "text/csv;charset=utf-8" })
-        );
-        const link: HTMLAnchorElement = document.createElement("a");
+        try {
+            const csv: string = await fetchUarCsvApi(activeCampaign.id);
+            const url: string = URL.createObjectURL(new Blob([ csv ], { type: "text/csv;charset=utf-8" }));
+            const link: HTMLAnchorElement = document.createElement("a");
 
-        link.href = url;
-        link.download = `${request.id}-uar-handover.csv`;
-        link.click();
-        window.setTimeout((): void => URL.revokeObjectURL(url), 1000);
+            link.href = url;
+            link.download = `${activeCampaign.campaignCode}-uar-handover.csv`;
+            link.click();
+            window.setTimeout((): void => URL.revokeObjectURL(url), 1000);
+        } catch (err: unknown) {
+            setErrorMessage(extractUarApiError(err, "Gagal mengunduh CSV handover UAR."));
+        }
     };
+
+    const selectedItemsEditableAtStep0: boolean = selected.some((id: string): boolean => {
+        const item = mergedItems.find((i: UarReviewItemApiInterface): boolean => i.id === id);
+
+        return Boolean(item && item.currentBpoStep === 0 && item.canEditItem);
+    });
+    const selectedItemsReturnedToDrafter: boolean = selected.some((id: string): boolean => {
+        const item = mergedItems.find((i: UarReviewItemApiInterface): boolean => i.id === id);
+
+        return Boolean(item && item.currentBpoStep === 0 && item.status === "Returned");
+    });
 
     return (
-        <Content data-componentid="uar-mockup">
+        <Content data-componentid="uar-page">
             <Row>
                 <Box flexGrow={ 1 }>
                     <Typography variant="h3">User Access Review (UAR)</Typography>
@@ -532,31 +535,23 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                     </Box>
                 </Box>
                 { selectedApp && (
-                    <TextField
-                        select
-                        size="small"
-                        label="Peran aktif"
-                        value={ activeActor.key }
-                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
-                            setActorKey(event.target.value);
-                            setSelected([]);
-                            setBulkFollowUpCode("");
-                            setTurnBaseline({ items: [], key: "" });
-                            setActionModal("");
-                        } }
-                    >
-                        { actorOptions.map((option: ActorOptionInterface): ReactElement => (
-                            <MenuItem key={ option.key } value={ option.key }>
-                                { option.label }
-                            </MenuItem>
-                        )) }
-                    </TextField>
+                    <Chip
+                        color={ isCurrentUserDrafter || currentUserBpoStep > 0 ? "primary" : "default" }
+                        label={ `Peran Anda: ${currentUserRoleLabel}` }
+                        data-componentid="uar-current-actor-chip"
+                    />
                 ) }
             </Row>
 
             { message && (
-                <Alert severity="info" onClose={ (): void => setMessage("") }>
+                <Alert severity="success" onClose={ (): void => setMessage("") }>
                     { message }
+                </Alert>
+            ) }
+
+            { errorMessage && (
+                <Alert severity="error" onClose={ (): void => setErrorMessage("") }>
+                    { errorMessage }
                 </Alert>
             ) }
 
@@ -565,12 +560,31 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                     <Typography variant="h5">
                         Daftar Aplikasi ({ configuredApps.length })
                     </Typography>
-                    { isApplicationListLoading ? (
+                    { Boolean(configuredPicsError) && (
+                        <Alert
+                            severity="error"
+                            action={
+                                <Button
+                                    color="inherit"
+                                    size="small"
+                                    onClick={ (): void => {
+                                        void mutateConfiguredPics();
+                                    } }
+                                >
+                                    Coba Lagi
+                                </Button>
+                            }
+                        >
+                            Gagal memuat daftar konfigurasi PIC UAR dari backend API.
+                        </Alert>
+                    ) }
+                    { isApplicationListLoading || isConfiguredPicsLoading ? (
                         <Typography>Memuat daftar aplikasi...</Typography>
                     ) : configuredApps.length === 0 ? (
                         <Alert severity="info">
-                            Belum ada aplikasi yang dikonfigurasi untuk UAR. Lengkapi penanggung jawab dan periode pada
-                            menu <strong>Applications → Detail Aplikasi → Tab UAM UAR</strong>.
+                            Belum ada aplikasi yang dikonfigurasi untuk UAR di database. Lengkapi penanggung jawab dan
+                            periode pada menu <strong>Applications → Detail Aplikasi → Tab UAM UAR</strong> lalu klik{ " " }
+                            <strong>Simpan</strong>.
                         </Alert>
                     ) : (
                         <Cards>
@@ -578,7 +592,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                 <Panel key={ entry.id }>
                                     <Typography variant="h5" gutterBottom>{ entry.name }</Typography>
                                     <Typography variant="body2" color="text.secondary" sx={ { mb: 1 } }>
-                                        Drafter: { picUserLabel(entry.pic.drafterUAR, entry.pic.users) } ·{ " " }
+                                        Drafter: { resolveUserLabel(entry.pic.drafterUAR) } ·{ " " }
                                         { entry.pic.bpoSteps.length } tahap BPO
                                     </Typography>
                                     <Typography variant="caption" color="text.secondary" display="block" sx={ { mb: 2 } }>
@@ -588,12 +602,12 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         variant="contained"
                                         onClick={ (): void => {
                                             setAppId(entry.id);
-                                            setActorKey("DRAFTER:0");
-                                            setRequestId("");
+                                            setCampaignId("");
                                             setSearch("");
                                             setCampaignPage(0);
                                             setPage(0);
                                             setMessage("");
+                                            setErrorMessage("");
                                         } }
                                     >
                                         Buka aplikasi
@@ -608,16 +622,18 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                     <Row>
                         <Button
                             onClick={ (): void => {
-                                if (request) {
-                                    setRequestId("");
+                                if (campaignId) {
+                                    setCampaignId("");
                                 } else {
                                     setAppId("");
                                 }
                                 setSelected([]);
+                                setDraftEdits({});
                                 setMessage("");
+                                setErrorMessage("");
                             } }
                         >
-                            ← { request ? "Daftar campaign UAR" : "Daftar aplikasi UAR" }
+                            ← { campaignId ? "Daftar campaign UAR" : "Daftar aplikasi UAR" }
                         </Button>
                         <Box flexGrow={ 1 }>
                             <Typography variant="h5">{ selectedApp.name }</Typography>
@@ -629,13 +645,20 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         <Chip label={ `${selectedApp.pic.bpoSteps.length} Tahap BPO` } />
                     </Row>
 
-                    { activePeriod && !hasActivePeriodCampaign && (
+                    { activePeriod && !isCampaignsLoading && !hasActivePeriodCampaign && (
                         <Alert
                             severity="info"
                             data-componentid="uar-active-period-alert"
                             action={
-                                activeActor.role === "DRAFTER_UAR" && !request ? (
-                                    <Button color="inherit" size="small" onClick={ startCreate }>
+                                isCurrentUserDrafter && !campaignId ? (
+                                    <Button
+                                        color="inherit"
+                                        size="small"
+                                        disabled={ submitting }
+                                        onClick={ (): void => {
+                                            void startCreate();
+                                        } }
+                                    >
                                         Buat Campaign { activePeriod.periodKey }
                                     </Button>
                                 ) : undefined
@@ -648,7 +671,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         </Alert>
                     ) }
 
-                    { !request ? (
+                    { !campaignId ? (
                         <>
                             <Cards>
                                 { ([ "Draft", "Pending", "Returned", "Approved" ] as ItemStatus[]).map(
@@ -657,8 +680,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             <Typography color="text.secondary">{ status } · campaign</Typography>
                                             <Typography variant="h3">
                                                 { appRequests.filter(
-                                                    (entry: ReviewRequestInterface): boolean =>
-                                                        requestStatus(entry) === status
+                                                    (entry: UarCampaignSummaryApiInterface): boolean =>
+                                                        entry.status === status
                                                 ).length }
                                             </Typography>
                                         </Panel>
@@ -677,238 +700,166 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         } }
                                     />
                                     <Box flexGrow={ 1 } />
-                                    { activeActor.role === "DRAFTER_UAR" && (
-                                        <Button variant="contained" onClick={ startCreate }>
-                                            Buat Campaign UAR
+                                    { isCurrentUserDrafter && (
+                                        <Button
+                                            variant="contained"
+                                            disabled={ submitting }
+                                            onClick={ (): void => {
+                                                void startCreate();
+                                            } }
+                                        >
+                                            { submitting ? "Membuat..." : "Buat Campaign UAR" }
                                         </Button>
                                     ) }
                                 </Row>
-                                <CompactTableContainer>
-                                    <Table aria-label="Daftar campaign UAR">
-                                        <TableHead>
-                                            <TableRow>
-                                                <TableCell>Campaign</TableCell>
-                                                <TableCell>Periode</TableCell>
-                                                <TableCell>SLA Pelaporan</TableCell>
-                                                <TableCell>NDE</TableCell>
-                                                <TableCell>Item (User × Role)</TableCell>
-                                                <TableCell>Status UAR</TableCell>
-                                                <TableCell>Aksi</TableCell>
-                                            </TableRow>
-                                        </TableHead>
-                                        <TableBody>
-                                            { paginatedCampaigns.length === 0 && appRequests.length > 0 ? (
-                                                <TableRow>
-                                                    <TableCell colSpan={ 7 } align="center" sx={ { py: 3 } }>
-                                                        <Typography variant="body2" color="text.secondary">
-                                                            Tidak ada campaign yang cocok dengan pencarian &quot;
-                                                            { search.trim() }&quot;.
-                                                        </Typography>
-                                                    </TableCell>
-                                                </TableRow>
-                                            ) : (
-                                                paginatedCampaigns.map(
-                                                    (entry: ReviewRequestInterface): ReactElement => (
-                                                        <TableRow key={ entry.id }>
-                                                            <TableCell>
-                                                                <Typography fontWeight={ 600 }>
-                                                                    { entry.id }
+                                { Boolean(campaignsError) && (
+                                    <Alert severity="error" sx={ { mb: 2 } }>
+                                        Gagal memuat daftar campaign UAR dari database.
+                                    </Alert>
+                                ) }
+                                { isCampaignsLoading ? (
+                                    <Typography color="text.secondary">Memuat daftar campaign UAR...</Typography>
+                                ) : (
+                                    <>
+                                        <CompactTableContainer>
+                                            <Table aria-label="Daftar campaign UAR">
+                                                <TableHead>
+                                                    <TableRow>
+                                                        <TableCell>Campaign</TableCell>
+                                                        <TableCell>Periode</TableCell>
+                                                        <TableCell>SLA Pelaporan</TableCell>
+                                                        <TableCell>NDE</TableCell>
+                                                        <TableCell>Item (User × Role)</TableCell>
+                                                        <TableCell>Status UAR</TableCell>
+                                                        <TableCell>Aksi</TableCell>
+                                                    </TableRow>
+                                                </TableHead>
+                                                <TableBody>
+                                                    { paginatedCampaigns.length === 0 && appRequests.length > 0 ? (
+                                                        <TableRow>
+                                                            <TableCell colSpan={ 7 } align="center" sx={ { py: 3 } }>
+                                                                <Typography variant="body2" color="text.secondary">
+                                                                    Tidak ada campaign yang cocok dengan pencarian &quot;
+                                                                    { search.trim() }&quot;.
                                                                 </Typography>
-                                                                <Typography variant="caption" color="text.secondary">
-                                                                    { entry.name }
-                                                                </Typography>
-                                                            </TableCell>
-                                                            <TableCell>{ entry.period } { entry.year }</TableCell>
-                                                            <TableCell>{ entry.slaDueDate }</TableCell>
-                                                            <TableCell>{ entry.nde || "—" }</TableCell>
-                                                            <TableCell>{ entry.items.length }</TableCell>
-                                                            <TableCell>
-                                                                <Chip
-                                                                    size="small"
-                                                                    color={ statusColor(requestStatus(entry)) }
-                                                                    label={ requestStatus(entry) }
-                                                                />
-                                                            </TableCell>
-                                                            <TableCell>
-                                                                <Button
-                                                                    size="small"
-                                                                    onClick={ (): void => {
-                                                                        setRequestId(entry.id);
-                                                                        setSelected([]);
-                                                                        setBulkFollowUpCode("");
-                                                                        setTurnBaseline({ items: [], key: "" });
-                                                                        setPage(0);
-                                                                        setUserSearch("");
-                                                                        setAccountFilter("All");
-                                                                    } }
-                                                                >
-                                                                    Lihat detail
-                                                                </Button>
                                                             </TableCell>
                                                         </TableRow>
-                                                    )
-                                                )
-                                            ) }
-                                        </TableBody>
-                                    </Table>
-                                </CompactTableContainer>
-                                { !appRequests.length ? (
-                                    <Typography sx={ { mt: 2 } } color="text.secondary">
-                                        Belum ada campaign UAR. Klik &quot;Buat Campaign UAR&quot; untuk memulai review.
-                                    </Typography>
-                                ) : (
-                                    <TablePaginationBar
-                                        count={ filteredCampaigns.length }
-                                        page={ safeCampaignPage }
-                                        rowsPerPage={ campaignRowsPerPage }
-                                        data-componentid="uar-campaigns-pagination"
-                                        onPageChange={ setCampaignPage }
-                                        onRowsPerPageChange={ (nextRows: number): void => {
-                                            setCampaignRowsPerPage(nextRows);
-                                            setCampaignPage(0);
-                                        } }
-                                    />
+                                                    ) : (
+                                                        paginatedCampaigns.map(
+                                                            (entry: UarCampaignSummaryApiInterface): ReactElement => (
+                                                                <TableRow key={ entry.id }>
+                                                                    <TableCell>
+                                                                        <Typography fontWeight={ 600 }>
+                                                                            { entry.campaignCode }
+                                                                        </Typography>
+                                                                        <Typography variant="caption" color="text.secondary">
+                                                                            { entry.name }
+                                                                        </Typography>
+                                                                    </TableCell>
+                                                                    <TableCell>
+                                                                        { entry.reviewPeriod } { entry.reviewYear }
+                                                                    </TableCell>
+                                                                    <TableCell>{ entry.slaDueDate || "—" }</TableCell>
+                                                                    <TableCell>{ entry.ndeNumber || "—" }</TableCell>
+                                                                    <TableCell>{ entry.itemCounts.total }</TableCell>
+                                                                    <TableCell>
+                                                                        <Chip
+                                                                            size="small"
+                                                                            color={ statusColor(entry.status) }
+                                                                            label={ entry.status }
+                                                                        />
+                                                                    </TableCell>
+                                                                    <TableCell>
+                                                                        <Button
+                                                                            size="small"
+                                                                            onClick={ (): void => {
+                                                                                setCampaignId(entry.id);
+                                                                                setSelected([]);
+                                                                                setBulkFollowUpCode("");
+                                                                                setDraftEdits({});
+                                                                                setPage(0);
+                                                                                setUserSearch("");
+                                                                                setAccountFilter("All");
+                                                                            } }
+                                                                        >
+                                                                            Lihat detail
+                                                                        </Button>
+                                                                    </TableCell>
+                                                                </TableRow>
+                                                            )
+                                                        )
+                                                    ) }
+                                                </TableBody>
+                                            </Table>
+                                        </CompactTableContainer>
+                                        { !appRequests.length ? (
+                                            <Typography sx={ { mt: 2 } } color="text.secondary">
+                                                Belum ada campaign UAR di database.
+                                            </Typography>
+                                        ) : (
+                                            <TablePaginationBar
+                                                count={ filteredCampaigns.length }
+                                                page={ safeCampaignPage }
+                                                rowsPerPage={ campaignRowsPerPage }
+                                                data-componentid="uar-campaigns-pagination"
+                                                onPageChange={ setCampaignPage }
+                                                onRowsPerPageChange={ (nextRows: number): void => {
+                                                    setCampaignRowsPerPage(nextRows);
+                                                    setCampaignPage(0);
+                                                } }
+                                            />
+                                        ) }
+                                    </>
                                 ) }
                             </Panel>
                         </>
+                    ) : isItemsLoading ? (
+                        <Panel>
+                            <Typography color="text.secondary">Memuat detail campaign UAR dari database...</Typography>
+                        </Panel>
+                    ) : itemsError || !activeCampaign ? (
+                        <Alert severity="error">Gagal memuat detail campaign UAR dari database.</Alert>
                     ) : (
                         <>
                             <Panel>
                                 <Row className="mb-2">
                                     <Box flexGrow={ 1 }>
-                                        <Typography variant="h5">{ request.name }</Typography>
+                                        <Typography variant="h5">{ activeCampaign.name }</Typography>
                                         <Typography color="text.secondary">
-                                            { request.id } · { request.period } { request.year } · SLA:{ " " }
-                                            { request.slaDueDate } · NDE: { request.nde || "—" }
+                                            { activeCampaign.campaignCode } · { activeCampaign.reviewPeriod }{ " " }
+                                            { activeCampaign.reviewYear } · SLA: { activeCampaign.slaDueDate || "—" } ·
+                                            NDE: { activeCampaign.ndeNumber || "—" }
                                         </Typography>
                                     </Box>
                                     <Chip
-                                        color={ statusColor(requestStatus(request)) }
-                                        label={ requestStatus(request) }
+                                        color={ statusColor(activeCampaign.status) }
+                                        label={ activeCampaign.status }
                                     />
-                                    <Button variant="outlined" onClick={ exportCSV }>
+                                    <Button
+                                        variant="outlined"
+                                        onClick={ (): void => {
+                                            void exportCSV();
+                                        } }
+                                    >
                                         Download CSV
                                     </Button>
                                 </Row>
-                                <Box sx={ { mb: 1.5 } }>
-                                    <Hint compact>
-                                        Setiap baris mewakili satu pasangan User × Role. Pengajuan ditinjau berjenjang
-                                        oleh BPO 1 hingga BPO { request.totalBpoSteps } dan berakhir pada status
-                                        Approved sebagai dasar eksekusi manual tim IT Telin.
-                                    </Hint>
-                                </Box>
-                                <Row>
-                                    { ([ "Draft", "Pending", "Returned", "Approved" ] as ItemStatus[]).map(
-                                        (status: ItemStatus): ReactElement => (
-                                            <Chip
-                                                key={ status }
-                                                label={ `${status}: ${
-                                                    request.items.filter(
-                                                        (item: AccessItemInterface): boolean => item.status === status
-                                                    ).length
-                                                } item` }
-                                            />
-                                        )
-                                    ) }
-                                </Row>
-                            </Panel>
-
-                            <Panel>
-                                <Typography variant="h5" gutterBottom>Informasi Campaign UAR</Typography>
-                                <Box display="grid" gridTemplateColumns="repeat(auto-fit, minmax(220px, 1fr))" gap={ 2 }>
-                                    <TextField fullWidth label="Aplikasi" value={ selectedApp.name } disabled />
+                                <Row sx={ { mt: 1.5 } }>
                                     <TextField
-                                        fullWidth
-                                        required
-                                        label="Nama Campaign"
-                                        value={ request.name }
-                                        disabled={ !editableMetadata }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            updateCampaign({ ...request, name: event.target.value })
-                                        }
-                                    />
-                                    <TextField
-                                        fullWidth
-                                        required
-                                        label="Tahun"
-                                        value={ request.year }
-                                        disabled={ !editableMetadata }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
-                                            const nextYear: string = event.target.value;
-                                            const nextSla: string = computeSlaDueDate(nextYear, request.period);
-
-                                            updateCampaign({
-                                                ...request,
-                                                due: nextSla,
-                                                slaDueDate: nextSla,
-                                                year: nextYear
-                                            });
-                                        } }
-                                    />
-                                    <TextField
-                                        fullWidth
-                                        required
-                                        label="Periode"
-                                        value={ request.period }
-                                        disabled={ !editableMetadata }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
-                                            const nextPeriod: string = event.target.value;
-                                            const nextSla: string = computeSlaDueDate(request.year, nextPeriod);
-
-                                            updateCampaign({
-                                                ...request,
-                                                due: nextSla,
-                                                period: nextPeriod,
-                                                slaDueDate: nextSla
-                                            });
-                                        } }
-                                    />
-                                    <TextField
-                                        fullWidth
-                                        label="Nomor NDE"
+                                        size="small"
+                                        label="Nomor NDE Campaign"
                                         placeholder="Contoh: NDE-088/IAM/2026"
-                                        value={ request.nde }
-                                        disabled={ !editableMetadata }
+                                        value={ draftNde }
+                                        disabled={ !editableMetadata || submitting }
                                         onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            updateCampaign({ ...request, nde: event.target.value })
+                                            setDraftNde(event.target.value)
                                         }
                                     />
-                                </Box>
-                                { editableMetadata && (
-                                    <Box mt={ 2 }>
-                                        <Button
-                                            variant="contained"
-                                            disabled={ request.items.length > 0 }
-                                            onClick={ (): void => {
-                                                const items: AccessItemInterface[] = populateItemsFromUAM(
-                                                    selectedApp.id,
-                                                    liveRoles
-                                                );
-
-                                                updateCampaign({
-                                                    ...request,
-                                                    history: [
-                                                        ...request.history,
-                                                        {
-                                                            action: "Populate baseline dari UAM",
-                                                            actor: activeActor.label,
-                                                            actorRole: "DRAFTER_UAR",
-                                                            itemIds: items.map((i: AccessItemInterface) => i.id),
-                                                            remarks: `Memuat ${items.length} baris User × Role dari UAM.`,
-                                                            stepOrder: 0,
-                                                            time: new Date().toISOString()
-                                                        }
-                                                    ],
-                                                    items
-                                                });
-                                                setSelected(items.map((item: AccessItemInterface) => item.id));
-                                                setPage(0);
-                                            } }
-                                        >
-                                            Populate Baseline dari UAM
-                                        </Button>
-                                    </Box>
-                                ) }
+                                    <Chip label={ `Draft: ${activeCampaign.itemCounts.draft}` } />
+                                    <Chip label={ `Pending: ${activeCampaign.itemCounts.pending}` } />
+                                    <Chip label={ `Returned: ${activeCampaign.itemCounts.returned}` } />
+                                    <Chip label={ `Approved: ${activeCampaign.itemCounts.approved}` } />
+                                </Row>
                             </Panel>
 
                             <Panel>
@@ -919,14 +870,14 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         </Typography>
                                         <Box sx={ { mt: 0.5 } }>
                                             <Hint compact>
-                                                Jika satu pengguna memiliki beberapa role, setiap role tampil sebagai
-                                                baris terpisah agar tindak lanjut dapat dipilih secara spesifik per role.
+                                                Opsi Tindak Lanjut dimuat dinamis dari m_general_variable (9 opsi resmi
+                                                Bahasa Inggris).
                                             </Hint>
                                         </Box>
                                     </Box>
                                     <Typography variant="body2">
                                         { selected.length } dipilih · { eligible.length } dapat diproses oleh{ " " }
-                                        { activeActor.label }
+                                        { currentUserRoleLabel }
                                     </Typography>
                                 </Row>
                                 <Row sx={ { my: 2 } }>
@@ -975,33 +926,26 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                         ): void =>
                                                             setSelected(
                                                                 checked
-                                                                    ? eligible.map((i: AccessItemInterface) => i.id)
+                                                                    ? eligible.map((i: UarReviewItemApiInterface) => i.id)
                                                                     : []
                                                             )
                                                         }
                                                     />
                                                 </TableCell>
                                                 <TableCell>Pengguna</TableCell>
-                                                <TableCell>Role & Position</TableCell>
-                                                <TableCell>Kategori & Status</TableCell>
+                                                <TableCell>Role &amp; Position</TableCell>
+                                                <TableCell>Kategori &amp; Status</TableCell>
                                                 <TableCell>Tindak Lanjut UAR</TableCell>
                                                 <TableCell>Dokumen Pendukung / Role Tujuan</TableCell>
                                                 <TableCell>Justifikasi</TableCell>
-                                                <TableCell>Step & Status</TableCell>
+                                                <TableCell>Step &amp; Status</TableCell>
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
-                                            { visibleItems.map((item: AccessItemInterface): ReactElement => {
-                                                const isEligible: boolean = eligible.some(
-                                                    (entry: AccessItemInterface): boolean => entry.id === item.id
+                                            { visibleItems.map((item: UarReviewItemApiInterface): ReactElement => {
+                                                const spec: GeneralVariableLoVInterface | undefined = lovByCode.get(
+                                                    item.followUpActionCode
                                                 );
-                                                const canEditItem: boolean = canEditUARItem(item, activeActor);
-                                                const code: string = resolveFollowUpActionCode(
-                                                    item.followUpActionCode,
-                                                    item.recommendation
-                                                );
-                                                const spec: GeneralVariableLoVInterface | undefined =
-                                                    getFollowUpActionSpec(code);
                                                 const needsBa: boolean = Boolean(
                                                     spec?.extraConfig.requiresBa
                                                     || (
@@ -1016,7 +960,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                         <TableCell padding="checkbox">
                                                             <Checkbox
                                                                 checked={ selected.includes(item.id) }
-                                                                disabled={ !isEligible }
+                                                                disabled={ !item.canEditItem }
                                                                 onChange={ (
                                                                     _event: ChangeEvent<HTMLInputElement>,
                                                                     checked: boolean
@@ -1052,13 +996,15 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                 ) }
                                                             </Box>
                                                             <Typography variant="caption" color="text.secondary">
-                                                                NIK { item.nik } · { item.email } · { item.unit }
+                                                                { item.nik ? `NIK ${item.nik} · ` : "" }
+                                                                { item.email }
+                                                                { item.unit ? ` · ${item.unit}` : "" }
                                                             </Typography>
                                                         </TableCell>
                                                         <TableCell>
                                                             <Typography fontWeight={ 600 }>{ item.role }</Typography>
                                                             <Typography variant="caption" color="text.secondary">
-                                                                { item.position }
+                                                                { item.position || "—" }
                                                             </Typography>
                                                         </TableCell>
                                                         <TableCell>
@@ -1093,22 +1039,17 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                 select
                                                                 size="small"
                                                                 sx={ { minWidth: 310 } }
-                                                                value={ code }
-                                                                disabled={ !canEditItem }
+                                                                value={ item.followUpActionCode }
+                                                                disabled={ !item.canEditItem || submitting }
                                                                 onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
                                                                     const val: string = event.target.value;
-                                                                    const nextSpec: GeneralVariableLoVInterface | undefined =
-                                                                        getFollowUpActionSpec(val);
+                                                                    const nextSpec = lovByCode.get(val);
 
-                                                                    if (!nextSpec) {
-                                                                        return;
-                                                                    }
-                                                                    patchItem(item.id, {
-                                                                        actionType: nextSpec.extraConfig.directAppUserRemoval
+                                                                    patchLocalItem(item.id, {
+                                                                        actionType: nextSpec?.extraConfig.directAppUserRemoval
                                                                             ? "DEACTIVATE_APP_USER"
                                                                             : "CERTIFY",
-                                                                        followUpActionCode: nextSpec.variableCode,
-                                                                        recommendation: nextSpec.variableLabel
+                                                                        followUpActionCode: val
                                                                     });
                                                                 } }
                                                             >
@@ -1138,11 +1079,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                         size="small"
                                                                         label="Role Tujuan"
                                                                         value={ item.targetRoleName || "" }
-                                                                        disabled={ !canEditItem }
+                                                                        disabled={ !item.canEditItem || submitting }
                                                                         onChange={ (
                                                                             event: ChangeEvent<HTMLInputElement>
                                                                         ): void =>
-                                                                            patchItem(item.id, {
+                                                                            patchLocalItem(item.id, {
                                                                                 targetRoleName: event.target.value
                                                                             })
                                                                         }
@@ -1157,11 +1098,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                                 : "Ref Berita Acara (BA)"
                                                                         }
                                                                         value={ item.supportingDocRef || "" }
-                                                                        disabled={ !canEditItem }
+                                                                        disabled={ !item.canEditItem || submitting }
                                                                         onChange={ (
                                                                             event: ChangeEvent<HTMLInputElement>
                                                                         ): void =>
-                                                                            patchItem(item.id, {
+                                                                            patchLocalItem(item.id, {
                                                                                 supportingDocRef: event.target.value
                                                                             })
                                                                         }
@@ -1174,11 +1115,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                         label="Berlaku s.d. (Maks. 1 Thn)"
                                                                         InputLabelProps={ { shrink: true } }
                                                                         value={ item.supportingDocValidUntil || "" }
-                                                                        disabled={ !canEditItem }
+                                                                        disabled={ !item.canEditItem || submitting }
                                                                         onChange={ (
                                                                             event: ChangeEvent<HTMLInputElement>
                                                                         ): void =>
-                                                                            patchItem(item.id, {
+                                                                            patchLocalItem(item.id, {
                                                                                 supportingDocValidUntil:
                                                                                     event.target.value
                                                                             })
@@ -1206,10 +1147,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                             <TextField
                                                                 size="small"
                                                                 multiline
-                                                                value={ item.justification }
-                                                                disabled={ !canEditItem }
+                                                                value={ item.justification || "" }
+                                                                disabled={ !item.canEditItem || submitting }
                                                                 onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                                                    patchItem(item.id, {
+                                                                    patchLocalItem(item.id, {
                                                                         justification: event.target.value
                                                                     })
                                                                 }
@@ -1224,10 +1165,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                         ? "Final"
                                                                         : item.currentBpoStep === 0
                                                                             ? "Drafter"
-                                                                            : `BPO ${item.currentBpoStep}/${request.totalBpoSteps}`
+                                                                            : `BPO ${item.currentBpoStep}/${activeCampaign.totalBpoSteps}`
                                                                 })` }
                                                             />
-                                                            { item.returnedFromStep !== undefined && (
+                                                            { item.returnedFromStep !== null
+                                                                && item.returnedFromStep !== undefined && (
                                                                 <Typography variant="caption" color="error" display="block">
                                                                     Return: BPO { item.returnedFromStep } →{ " " }
                                                                     { item.returnedToStep === 0
@@ -1242,9 +1184,9 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         </TableBody>
                                     </Table>
                                 </CompactTableContainer>
-                                { !request.items.length && (
+                                { !mergedItems.length && (
                                     <Typography sx={ { py: 2 } } color="text.secondary">
-                                        Klik &quot;Populate Baseline dari UAM&quot; untuk memuat daftar akses aplikasi.
+                                        Belum ada item User × Role terpopulasi untuk campaign ini.
                                     </Typography>
                                 ) }
                                 <TablePaginationBar
@@ -1269,7 +1211,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         label="Tindak Lanjut (Bulk)"
                                         sx={ { minWidth: 280 } }
                                         value={ bulkFollowUpCode }
-                                        disabled={ !canEditCampaign || !selected.length }
+                                        disabled={ !canEditCampaign || !selected.length || submitting }
                                         onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
                                             setBulkFollowUpCode(event.target.value)
                                         }
@@ -1284,81 +1226,84 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                     </TextField>
                                     <Button
                                         variant="outlined"
-                                        disabled={ !canEditCampaign || !selected.length || !bulkFollowUpCode }
+                                        disabled={ !canEditCampaign || !selected.length || !bulkFollowUpCode || submitting }
                                         onClick={ applyBulkFollowUp }
                                     >
                                         Terapkan
                                     </Button>
                                     <Button
                                         variant="outlined"
-                                        disabled={ !canEditCampaign || !pendingRevisionDiff }
-                                        onClick={ saveRevisions }
+                                        disabled={ !hasPendingChanges || submitting }
+                                        onClick={ (): void => {
+                                            void saveRevisions();
+                                        } }
                                     >
                                         Simpan Revisi
                                     </Button>
                                     <Box flexGrow={ 1 } />
-                                    { activeActor.role === "DRAFTER_UAR" ? (
+                                    { isCurrentUserDrafter && selectedItemsEditableAtStep0 ? (
                                         <Button
                                             variant="contained"
-                                            disabled={ !canEditCampaign || !selected.length }
+                                            disabled={ !selected.length || submitting }
                                             onClick={ (): void => {
                                                 setRemarks("");
-                                                setActionModal("SUBMIT");
+                                                setActionModal(selectedItemsReturnedToDrafter ? "RESUBMIT" : "SUBMIT");
                                             } }
                                         >
-                                            Submit ke BPO 1
+                                            { selectedItemsReturnedToDrafter ? "Resubmit ke BPO 1" : "Submit ke BPO 1" }
                                         </Button>
-                                    ) : (
+                                    ) : currentUserBpoStep > 0 ? (
                                         <>
                                             <Button
                                                 variant="outlined"
-                                                disabled={ !canEditCampaign || !selected.length }
+                                                disabled={ !canEditCampaign || !selected.length || submitting }
                                                 onClick={ (): void => {
                                                     setRemarks("");
                                                     setActionModal("RETURN");
                                                 } }
                                             >
                                                 Return ke{ " " }
-                                                { activeActor.step === 1
+                                                { currentUserBpoStep === 1
                                                     ? "Drafter UAR"
-                                                    : `BPO ${activeActor.step - 1}` }
+                                                    : `BPO ${currentUserBpoStep - 1}` }
                                             </Button>
                                             <Button
                                                 variant="contained"
-                                                disabled={ !canEditCampaign || !selected.length }
+                                                disabled={ !canEditCampaign || !selected.length || submitting }
                                                 onClick={ (): void => {
                                                     setRemarks("");
                                                     setActionModal("APPROVE");
                                                 } }
                                             >
-                                                { activeActor.step >= request.totalBpoSteps
+                                                { currentUserBpoStep >= activeCampaign.totalBpoSteps
                                                     ? "Final Approve"
-                                                    : `Approve → BPO ${activeActor.step + 1}` }
+                                                    : `Approve → BPO ${currentUserBpoStep + 1}` }
                                             </Button>
                                         </>
-                                    ) }
+                                    ) : null }
                                 </Row>
                             </Panel>
 
                             <Panel>
                                 <Typography variant="h5" gutterBottom>Riwayat Tindakan UAR</Typography>
-                                { !request.history.length ? (
+                                { !history.length ? (
                                     <Typography color="text.secondary">Belum ada tindakan.</Typography>
                                 ) : (
-                                    request.history.map((entry: HistoryInterface, idx: number): ReactElement => (
+                                    history.map((entry: UarApprovalLogApiInterface): ReactElement => (
                                         <Box
-                                            key={ `${entry.time}-${idx}` }
+                                            key={ entry.id }
                                             sx={ { borderBottom: "1px solid", borderColor: "divider", py: 1.5 } }
                                         >
                                             <Typography fontWeight={ 600 }>
-                                                { entry.action } · { entry.actor } ·{ " " }
-                                                { new Date(entry.time).toLocaleString("id-ID", {
+                                                { entry.action } · { resolveUserLabel(entry.actorUserId) } ·{ " " }
+                                                { new Date(entry.actedAt).toLocaleString("id-ID", {
                                                     timeZone: "Asia/Jakarta"
                                                 }) }{ " " }
                                                 WIB
                                             </Typography>
                                             <Typography variant="body2" color="text.secondary">
-                                                { entry.remarks || "Tanpa catatan" } · Item: { entry.itemIds.join(", ") }
+                                                { entry.remarks || "Tanpa catatan" } · { entry.affectedItemIds.length }{ " " }
+                                                item
                                             </Typography>
                                         </Box>
                                     ))
@@ -1377,12 +1322,12 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                     <Typography paragraph>
                         { actionModal === "RETURN"
                             ? `Item terpilih akan mundur satu tingkat ke ${
-                                activeActor.step === 1 ? "Drafter UAR" : `BPO ${activeActor.step - 1}`
+                                currentUserBpoStep === 1 ? "Drafter UAR" : `BPO ${currentUserBpoStep - 1}`
                             }.`
                             : actionModal === "APPROVE"
-                                ? activeActor.step >= (request?.totalBpoSteps ?? 1)
+                                ? currentUserBpoStep >= (activeCampaign?.totalBpoSteps ?? 1)
                                     ? "Final Approve menyelesaikan sertifikasi item sebagai dasar eksekusi manual tim IT Telin."
-                                    : `Item terpilih akan diteruskan ke BPO ${activeActor.step + 1}.`
+                                    : `Item terpilih akan diteruskan ke BPO ${currentUserBpoStep + 1}.`
                                 : "Item terpilih akan dikirim ke BPO 1." }
                     </Typography>
                     <TextField
@@ -1399,10 +1344,12 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                     <Button onClick={ (): void => setActionModal("") }>Batal</Button>
                     <Button
                         variant="contained"
-                        disabled={ actionModal === "RETURN" && !remarks.trim() }
-                        onClick={ confirmAction }
+                        disabled={ (actionModal === "RETURN" && !remarks.trim()) || submitting }
+                        onClick={ (): void => {
+                            void confirmAction();
+                        } }
                     >
-                        Konfirmasi { actionModal }
+                        { submitting ? "Memproses..." : `Konfirmasi ${actionModal}` }
                     </Button>
                 </DialogActions>
             </Dialog>

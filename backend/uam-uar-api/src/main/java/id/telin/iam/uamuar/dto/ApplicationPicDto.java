@@ -19,4 +19,7 @@ public record ApplicationPicDto(
 
     public record ApprovalStepDto(String id, int stepOrder, String userId) {
     }
+
+    public record ApplicationPicListResponse(int total, List<ApplicationPicDto> items) {
+    }
 }

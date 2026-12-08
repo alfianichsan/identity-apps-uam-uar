@@ -11,12 +11,10 @@ import TextField from "@oxygen-ui/react/TextField";
 import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
 import {
-    PICAssignment,
+    ActivePeriodInfoInterface,
     formatPeriodType,
-    isUAMConfigured,
-    isUARConfigured,
-    picStorageKey,
-    readPICAssignment
+    getActivePeriodInfo,
+    matchesActivePeriod
 } from "@wso2is/admin.applications.v1/components/settings/application-pic-model";
 import { ApplicationListItemInterface } from "@wso2is/admin.applications.v1/models/application";
 import { AppState } from "@wso2is/admin.core.v1/store";
@@ -25,23 +23,65 @@ import React, { ChangeEvent, FunctionComponent, ReactElement, useMemo, useState 
 import { useSelector } from "react-redux";
 import {
     AppComplianceSummaryInterface,
-    RequestSummary,
+    DashboardApplicationApiInterface,
+    DashboardRequestItemApiInterface,
+    DashboardWidgetsApiInterface,
     csvForRequests,
-    isOverdue,
-    loadLiveGovernanceSummaries,
     readWidgetPreferences,
+    useDashboardApplications,
+    useDashboardSummary,
     writeWidgetPreferences
 } from "./model";
 
-const WIDGETS: { label: string; match: (r: RequestSummary) => boolean }[] = [
-    { label: "Pengajuan UAM Saya", match: (r: RequestSummary): boolean => r.process === "UAM" },
-    { label: "Persetujuan UAM", match: (r: RequestSummary): boolean => r.process === "UAM" && r.status === "Pending" },
-    { label: "Pengajuan UAR Saya", match: (r: RequestSummary): boolean => r.process === "UAR" },
-    { label: "Persetujuan UAR", match: (r: RequestSummary): boolean => r.process === "UAR" && r.status === "Pending" },
-    { label: "Draft Request", match: (r: RequestSummary): boolean => r.status === "Draft" },
-    { label: "Request Dikembalikan", match: (r: RequestSummary): boolean => r.status === "Returned" },
-    { label: "Disetujui", match: (r: RequestSummary): boolean => r.status === "Approved" },
-    { label: "Request Lewat Jatuh Tempo", match: isOverdue }
+interface WidgetSpecInterface {
+    key: keyof DashboardWidgetsApiInterface;
+    label: string;
+    match: (r: DashboardRequestItemApiInterface, userId: string) => boolean;
+}
+
+const WIDGETS: WidgetSpecInterface[] = [
+    {
+        key: "myUamRequests",
+        label: "Pengajuan UAM Saya",
+        match: (r: DashboardRequestItemApiInterface, userId: string): boolean =>
+            r.process === "UAM" && r.drafterUserId === userId
+    },
+    {
+        key: "uamApprovalsPending",
+        label: "Persetujuan UAM",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.process === "UAM" && r.pendingMyApproval
+    },
+    {
+        key: "myUarRequests",
+        label: "Pengajuan UAR Saya",
+        match: (r: DashboardRequestItemApiInterface, userId: string): boolean =>
+            r.process === "UAR" && r.drafterUserId === userId
+    },
+    {
+        key: "uarApprovalsPending",
+        label: "Persetujuan UAR",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.process === "UAR" && r.pendingMyApproval
+    },
+    {
+        key: "draft",
+        label: "Draft Request",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.status === "Draft"
+    },
+    {
+        key: "returned",
+        label: "Request Dikembalikan",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.status === "Returned"
+    },
+    {
+        key: "approved",
+        label: "Disetujui",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.status === "Approved"
+    },
+    {
+        key: "overdue",
+        label: "Request Lewat Jatuh Tempo",
+        match: (r: DashboardRequestItemApiInterface): boolean => r.overdue
+    }
 ];
 
 const panel = {
@@ -60,8 +100,7 @@ const grid = {
 };
 
 const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
-    const tenantDomain: string = useSelector((state: AppState) => state.auth.tenantDomain);
-    const consoleBasePath: string = window.location.pathname.replace(/\/(uam|uar|executive-summary)(\/.*)?$/, "");
+    const currentUserId: string = useSelector((state: AppState) => state.profile.profileInfo.id) || "";
 
     const [ selectedWidget, setSelectedWidget ] = useState<number | null>(null);
     const [ selectedAppId, setSelectedAppId ] = useState<string | null>(null);
@@ -78,41 +117,83 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
         true
     );
 
-    const configuredApps = useMemo(() => {
-        const apps: ApplicationListItemInterface[] = applicationList?.applications ?? [];
-        const result: { id: string; name: string; pic: PICAssignment }[] = [];
+    const {
+        data: summaryData,
+        isLoading: isSummaryLoading,
+        error: summaryError,
+        mutate: mutateSummary
+    } = useDashboardSummary(processFilter);
 
-        for (const app of apps) {
-            if (!app.id) {
-                continue;
-            }
-            try {
-                const key: string = picStorageKey(tenantDomain, app.id, `${consoleBasePath}/applications`);
-                const pic: PICAssignment = readPICAssignment(window.localStorage.getItem(key));
+    const {
+        data: dashboardAppsData,
+        isLoading: isAppsLoading,
+        error: appsError,
+        mutate: mutateApps
+    } = useDashboardApplications();
 
-                if (isUAMConfigured(pic) || isUARConfigured(pic)) {
-                    result.push({ id: app.id, name: app.name, pic });
-                }
-            } catch {
-                // Skip invalid entry
+    const appNames: Map<string, string> = useMemo((): Map<string, string> => {
+        const map: Map<string, string> = new Map();
+
+        for (const app of applicationList?.applications ?? []) {
+            if (app.id) {
+                map.set(app.id, app.name);
             }
         }
 
-        return result;
-    }, [ applicationList, consoleBasePath, tenantDomain ]);
+        return map;
+    }, [ applicationList ]);
 
-    const { requests, appBreakdown } = useMemo(
-        () => loadLiveGovernanceSummaries(configuredApps),
-        [ configuredApps ]
-    );
+    const filteredRequests: DashboardRequestItemApiInterface[] = summaryData?.requests ?? [];
+    const widgets: DashboardWidgetsApiInterface = summaryData?.widgets ?? {
+        approved: 0,
+        draft: 0,
+        myUamRequests: 0,
+        myUarRequests: 0,
+        overdue: 0,
+        returned: 0,
+        uamApprovalsPending: 0,
+        uarApprovalsPending: 0
+    };
 
-    const filteredRequests: RequestSummary[] = processFilter === "All"
-        ? requests
-        : requests.filter((r: RequestSummary): boolean => r.process === processFilter);
+    const appBreakdown: AppComplianceSummaryInterface[] = useMemo((): AppComplianceSummaryInterface[] => {
+        const apiApps: DashboardApplicationApiInterface[] = dashboardAppsData?.applications ?? [];
 
-    const detailRows: RequestSummary[] = selectedWidget !== null
-        ? filteredRequests.filter(WIDGETS[selectedWidget].match)
-        : filteredRequests.filter((r: RequestSummary): boolean => r.applicationId === selectedAppId);
+        return apiApps.map((app: DashboardApplicationApiInterface): AppComplianceSummaryInterface => {
+            const uamPeriod: ActivePeriodInfoInterface = getActivePeriodInfo(app.uamPeriodType);
+            const uarPeriod: ActivePeriodInfoInterface = getActivePeriodInfo(app.uarPeriodType);
+            const appReqs: DashboardRequestItemApiInterface[] = filteredRequests.filter(
+                (r: DashboardRequestItemApiInterface): boolean => r.applicationId === app.applicationId
+            );
+
+            return {
+                applicationId: app.applicationId,
+                applicationName: appNames.get(app.applicationId) || app.applicationId,
+                overdueCount: app.overdueCount,
+                pendingApprovals: app.pendingApprovals,
+                totalRequests: app.uamTotal + app.uarTotal,
+                uamActiveLabel: uamPeriod.label,
+                uamActivePeriodMissing: !appReqs.some(
+                    (r: DashboardRequestItemApiInterface): boolean =>
+                        r.process === "UAM" && matchesActivePeriod(r.reviewYear, r.reviewPeriod, uamPeriod)
+                ),
+                uamPeriodType: app.uamPeriodType,
+                uamTotal: app.uamTotal,
+                uarActiveLabel: uarPeriod.label,
+                uarActivePeriodMissing: !appReqs.some(
+                    (r: DashboardRequestItemApiInterface): boolean =>
+                        r.process === "UAR" && matchesActivePeriod(r.reviewYear, r.reviewPeriod, uarPeriod)
+                ),
+                uarPeriodType: app.uarPeriodType,
+                uarTotal: app.uarTotal
+            };
+        });
+    }, [ appNames, dashboardAppsData, filteredRequests ]);
+
+    const detailRows: DashboardRequestItemApiInterface[] = selectedWidget !== null
+        ? filteredRequests.filter((r: DashboardRequestItemApiInterface): boolean =>
+            WIDGETS[selectedWidget].match(r, currentUserId)
+        )
+        : filteredRequests.filter((r: DashboardRequestItemApiInterface): boolean => r.applicationId === selectedAppId);
 
     const updateEnabled = (next: boolean[]): void => {
         setEnabled(next);
@@ -120,11 +201,11 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
     };
 
     const exportHandoverCsv = (onlyApproved: boolean): void => {
-        const rows: RequestSummary[] = onlyApproved
-            ? filteredRequests.filter((r: RequestSummary): boolean => r.status === "Approved")
+        const rows: DashboardRequestItemApiInterface[] = onlyApproved
+            ? filteredRequests.filter((r: DashboardRequestItemApiInterface): boolean => r.status === "Approved")
             : filteredRequests;
         const url: string = URL.createObjectURL(
-            new Blob([ csvForRequests(rows) ], { type: "text/csv;charset=utf-8" })
+            new Blob([ csvForRequests(rows, appNames) ], { type: "text/csv;charset=utf-8" })
         );
         const link: HTMLAnchorElement = document.createElement("a");
 
@@ -141,8 +222,8 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                     <Typography variant="h3">Executive Summary</Typography>
                     <Box sx={ { mt: 0.75 } }>
                         <Hint compact>
-                            Ringkasan status pengajuan, antrean persetujuan, dan kepatuhan jadwal UAM serta UAR di
-                            seluruh aplikasi.
+                            Ringkasan real-time status pengajuan, antrean persetujuan, dan kepatuhan jadwal UAM serta
+                            UAR dari PostgreSQL.
                         </Hint>
                     </Box>
                 </Box>
@@ -154,7 +235,7 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                         value={ processFilter }
                         onChange={ (event: ChangeEvent<HTMLInputElement>): void => setProcessFilter(event.target.value) }
                     >
-                        <MenuItem value="All">Semua (UAM & UAR)</MenuItem>
+                        <MenuItem value="All">Semua (UAM &amp; UAR)</MenuItem>
                         <MenuItem value="UAM">UAM</MenuItem>
                         <MenuItem value="UAR">UAR</MenuItem>
                     </TextField>
@@ -169,13 +250,33 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                     <Button
                         variant="contained"
                         size="small"
-                        disabled={ !filteredRequests.some((r: RequestSummary) => r.status === "Approved") }
+                        disabled={ !filteredRequests.some((r: DashboardRequestItemApiInterface) => r.status === "Approved") }
                         onClick={ (): void => exportHandoverCsv(true) }
                     >
                         Export Laporan Disetujui
                     </Button>
                 </Box>
             </Box>
+
+            { Boolean(summaryError || appsError) && (
+                <Alert
+                    severity="error"
+                    action={
+                        <Button
+                            color="inherit"
+                            size="small"
+                            onClick={ (): void => {
+                                void mutateSummary();
+                                void mutateApps();
+                            } }
+                        >
+                            Coba Lagi
+                        </Button>
+                    }
+                >
+                    Gagal memuat ringkasan eksekutif dari backend API (<code>/api/uam-uar/v1/dashboard/*</code>).
+                </Alert>
+            ) }
 
             { appBreakdown.some(
                 (item: AppComplianceSummaryInterface): boolean =>
@@ -189,36 +290,48 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
 
             <Box sx={ panel }>
                 <Box sx={ { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "space-between", mb: 3 } }>
-                    <Typography variant="h4">Ringkasan Aktivitas</Typography>
+                    <Box>
+                        <Typography variant="h4">Ringkasan Aktivitas</Typography>
+                        { summaryData && (
+                            <Typography variant="caption" color="text.secondary">
+                                Penyelesaian: { summaryData.completionPercent }% ({ widgets.approved } /{" "}
+                                { summaryData.totalRequests } request)
+                            </Typography>
+                        ) }
+                    </Box>
                     <Button variant="outlined" size="small" onClick={ (): void => setCustomize(true) }>
                         Atur Widget
                     </Button>
                 </Box>
-                <Box sx={ grid }>
-                    { WIDGETS.map((widget, index: number) =>
-                        enabled[index] ? (
-                            <Box
-                                key={ widget.label }
-                                sx={ { ...panel, borderRadius: 2, display: "flex", flexDirection: "column", minHeight: 116, p: 2 } }
-                            >
-                                <Typography variant="body2" color="text.secondary">{ widget.label }</Typography>
-                                <Box sx={ { alignItems: "flex-end", display: "flex", flexGrow: 1, justifyContent: "space-between", mt: 2 } }>
-                                    <Typography variant="h3">{ filteredRequests.filter(widget.match).length }</Typography>
-                                    <Button
-                                        size="small"
-                                        aria-label={ `Lihat ${widget.label}` }
-                                        onClick={ (): void => {
-                                            setSelectedAppId(null);
-                                            setSelectedWidget(index);
-                                        } }
-                                    >
-                                        Detail ↗
-                                    </Button>
+                { isSummaryLoading ? (
+                    <Typography color="text.secondary">Memuat metrik KPI dari database...</Typography>
+                ) : (
+                    <Box sx={ grid }>
+                        { WIDGETS.map((widget: WidgetSpecInterface, index: number) =>
+                            enabled[index] ? (
+                                <Box
+                                    key={ widget.key }
+                                    sx={ { ...panel, borderRadius: 2, display: "flex", flexDirection: "column", minHeight: 116, p: 2 } }
+                                >
+                                    <Typography variant="body2" color="text.secondary">{ widget.label }</Typography>
+                                    <Box sx={ { alignItems: "flex-end", display: "flex", flexGrow: 1, justifyContent: "space-between", mt: 2 } }>
+                                        <Typography variant="h3">{ widgets[widget.key] }</Typography>
+                                        <Button
+                                            size="small"
+                                            aria-label={ `Lihat ${widget.label}` }
+                                            onClick={ (): void => {
+                                                setSelectedAppId(null);
+                                                setSelectedWidget(index);
+                                            } }
+                                        >
+                                            Detail ↗
+                                        </Button>
+                                    </Box>
                                 </Box>
-                            </Box>
-                        ) : null
-                    ) }
-                </Box>
+                            ) : null
+                        ) }
+                    </Box>
+                ) }
                 { !enabled.some(Boolean) && (
                     <Box sx={ { py: 3 } }>
                         <Typography>Semua widget disembunyikan.</Typography>
@@ -238,20 +351,16 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                         Pantau kelengkapan pengajuan UAM dan UAR untuk setiap aplikasi pada periode berjalan.
                     </Hint>
                 </Box>
-                { appBreakdown.length === 0 ? (
+                { isAppsLoading ? (
+                    <Typography color="text.secondary">Memuat status aplikasi dari database...</Typography>
+                ) : appBreakdown.length === 0 ? (
                     <Typography color="text.secondary">
-                        Belum ada aplikasi yang dikonfigurasi pada Tab UAM UAR.
+                        Belum ada aplikasi yang dikonfigurasi pada Tab UAM UAR di database.
                     </Typography>
                 ) : (
                     <Box sx={ { ...grid, gridTemplateColumns: { lg: "repeat(3,1fr)", sm: "repeat(2,1fr)", xs: "1fr" } } }>
                         { appBreakdown.map((item: AppComplianceSummaryInterface): ReactElement => {
-                            const periodSummary: string = item.uamPeriodType && item.uarPeriodType
-                                ? `UAM: ${formatPeriodType(item.uamPeriodType)} · UAR: ${formatPeriodType(item.uarPeriodType)}`
-                                : item.uamPeriodType
-                                    ? formatPeriodType(item.uamPeriodType)
-                                    : item.uarPeriodType
-                                        ? formatPeriodType(item.uarPeriodType)
-                                        : "—";
+                            const periodSummary: string = `UAM: ${formatPeriodType(item.uamPeriodType)} · UAR: ${formatPeriodType(item.uarPeriodType)}`;
 
                             return (
                                 <Box key={ item.applicationId } sx={ { ...panel, borderRadius: 2, p: 2 } }>
@@ -265,31 +374,28 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                                         Tipe Periode: { periodSummary }
                                     </Typography>
                                     <Typography variant="body2" color="text.secondary" sx={ { my: 1 } }>
-                                        { item.totalRequests } request/campaign tercatat
+                                        { item.totalRequests } request/campaign tercatat (UAM: { item.uamTotal } · UAR:{" "}
+                                        { item.uarTotal })
                                     </Typography>
                                     <Box sx={ { display: "flex", flexWrap: "wrap", gap: 0.75, mb: 1.5 } }>
-                                        { item.uamConfigured && (
-                                            <Chip
-                                                size="small"
-                                                color={ item.uamActivePeriodMissing ? "warning" : "success" }
-                                                label={
-                                                    item.uamActivePeriodMissing
-                                                        ? `UAM ${item.uamActiveLabel} Belum Diajukan`
-                                                        : "UAM Aktif"
-                                                }
-                                            />
-                                        ) }
-                                        { item.uarConfigured && (
-                                            <Chip
-                                                size="small"
-                                                color={ item.uarActivePeriodMissing ? "warning" : "success" }
-                                                label={
-                                                    item.uarActivePeriodMissing
-                                                        ? `UAR ${item.uarActiveLabel} Belum Diajukan`
-                                                        : "UAR Aktif"
-                                                }
-                                            />
-                                        ) }
+                                        <Chip
+                                            size="small"
+                                            color={ item.uamActivePeriodMissing ? "warning" : "success" }
+                                            label={
+                                                item.uamActivePeriodMissing
+                                                    ? `UAM ${item.uamActiveLabel} Belum Diajukan`
+                                                    : "UAM Aktif"
+                                            }
+                                        />
+                                        <Chip
+                                            size="small"
+                                            color={ item.uarActivePeriodMissing ? "warning" : "success" }
+                                            label={
+                                                item.uarActivePeriodMissing
+                                                    ? `UAR ${item.uarActiveLabel} Belum Diajukan`
+                                                    : "UAR Aktif"
+                                            }
+                                        />
                                     </Box>
                                     <Button
                                         size="small"
@@ -310,9 +416,9 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
             <Dialog open={ customize } onClose={ (): void => setCustomize(false) } fullWidth maxWidth="xs">
                 <DialogTitle>Atur Tampilan Widget</DialogTitle>
                 <DialogContent>
-                    { WIDGETS.map((widget, index: number): ReactElement => (
+                    { WIDGETS.map((widget: WidgetSpecInterface, index: number): ReactElement => (
                         <Box
-                            key={ widget.label }
+                            key={ widget.key }
                             component="label"
                             sx={ { alignItems: "center", display: "flex", gap: 1, py: 1 } }
                         >
@@ -347,17 +453,19 @@ const ExecutiveSummaryPage: FunctionComponent = (): ReactElement => {
                 <DialogTitle>
                     { selectedWidget !== null
                         ? WIDGETS[selectedWidget].label
-                        : appBreakdown.find((a) => a.applicationId === selectedAppId)?.applicationName }
+                        : appBreakdown.find((a: AppComplianceSummaryInterface) => a.applicationId === selectedAppId)
+                            ?.applicationName }
                 </DialogTitle>
                 <DialogContent>
                     <Typography variant="caption" color="text.secondary">
                         { detailRows.length } request ditemukan
                     </Typography>
-                    { detailRows.map((r: RequestSummary): ReactElement => (
+                    { detailRows.map((r: DashboardRequestItemApiInterface): ReactElement => (
                         <Box key={ r.id } sx={ { borderBottom: "1px solid", borderColor: "divider", py: 1.5 } }>
                             <Typography fontWeight={ 600 }>{ r.name }</Typography>
                             <Typography variant="body2" color="text.secondary">
-                                { r.id } · { r.application } · { r.process } · { r.status } · { r.period } { r.year }
+                                { r.code } · { appNames.get(r.applicationId) || r.applicationId } · { r.process } ·{" "}
+                                { r.status } · { r.reviewPeriod } { r.reviewYear }
                             </Typography>
                         </Box>
                     )) }
