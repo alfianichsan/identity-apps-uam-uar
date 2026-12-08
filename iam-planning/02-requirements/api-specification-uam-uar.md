@@ -14,28 +14,32 @@
 
 Proyek **IAM-Telin** menggunakan pola **Hybrid API Architecture** agar tidak menduplikasi master data identitas milik WSO2IS sekaligus tidak memodifikasi database internal WSO2IS:
 
-1. **API Ready / Reuse (WSO2IS v7.3.x Native APIs):** Dikonsumsi langsung oleh `apps/console` (dan oleh backend saat penarikan snapshot) untuk data master **User**, **Application**, **Role**, **Group**, **Profil Login**, dan **User Session**.
-2. **API Needed (Custom UAM/UAR Backend / WSO2 Micro Integrator):** Layer REST API baru (`/api/uam-uar/v1/*`) yang terhubung ke database relasional PostgreSQL (merekonsiliasi [shared_added_table.sql](../database/existing/shared_added_table.sql) dan tabel usulan [01_uam_uar_schema.sql](../database/proposed/01_uam_uar_schema.sql)) untuk menggantikan `window.localStorage` dan array *mock/dummy* pada konfigurasi PIC & jadwal, matriks posisi-role, workflow approval berjenjang (`AO 1..N`, `BPO 1..N`), campaign UAR, Executive Summary, dan audit trail.
+1. **API Ready / Reuse (WSO2IS v7.3.x Native APIs):** Dikonsumsi langsung oleh `apps/console` (dan melalui OSGi service in-JVM oleh webapp backend saat penarikan snapshot/validasi) untuk data master **User**, **Application**, **Role**, **Group**, **Profil Login**, dan **User Session**.
+2. **API Needed (Custom JAX-RS Webapp `.war` Embedded di WSO2IS v7.3.1 — Tanpa Standalone Terpisah):** Layer REST API **`/api/uam-uar/v1/*`** yang dikemas sebagai **`api#uam-uar#v1.war`** (`backend/uam-uar-api/`) di dalam `<IS_HOME>/repository/deployment/server/webapps/` (Embedded Tomcat 9, `CXFNonSpringJaxrsServlet`, `<Environments>CXF3,Carbon</Environments>`) dan terhubung langsung ke PostgreSQL **`shared_db`** melalui JNDI Datasource **`jdbc/IAM_UAM_UAR_DB`** (merekonsiliasi [shared_added_table.sql](../database/existing/shared_added_table.sql) dan 12 tabel [01_uam_uar_schema.sql](../database/proposed/01_uam_uar_schema.sql)).
 
-### Referensi Arsitektur Custom Backend API pada WSO2IS v7.3.x (3 Opsi Resmi)
+### Arsitektur Backend Terkunci: Custom JAX-RS Webapp (`api#uam-uar#v1.war`) di WSO2IS v7.3.1
 
-1. **Opsi 1 — Custom JAX-RS Webapp (`.war`) di Embedded Tomcat WSO2IS:** Deploy file `.war` ke `repository/deployment/server/webapps/` dengan pengamanan **WSO2IS OAuth2 Valve** (`[resource.access_control]` di `deployment.toml`) dan koneksi PostgreSQL via **JNDI Datasource**. Cocok bila ingin satu runtime tanpa server tambahan, namun terikat pada siklus upgrade biner WSO2IS.
-2. **Opsi 2 — WSO2 Micro Integrator (MI) sebagai BFF & API Layer *(Rekomendasi Utama)*:** Memisahkan layanan API `/api/uam-uar/v1/*` tanpa menyentuh biner WSO2IS; melakukan orkestrasi SCIM 2.0 WSO2IS + HRIS + query langsung ke PostgreSQL (`shared_added_table.sql` + 12 tabel governance & master parameter) secara *upgrade-safe*.
-3. **Opsi 3 — Standalone Backend Service (Spring Boot / Node.js):** Layanan REST independen yang memvalidasi Console Bearer token melalui **WSO2IS OAuth2 Introspection (`/oauth2/introspect`)** atau **JWKS (`/oauth2/jwks`)** dan terhubung langsung ke PostgreSQL untuk state machine approval/return berjenjang yang kompleks.
-
-**Autentikasi & Otorisasi:** Seluruh panggilan ke **API Reuse** maupun **API Needed** menggunakan header `Authorization: Bearer <WSO2IS_ACCESS_TOKEN>` dari sesi `AsgardeoSPAClient` Console. Backend memvalidasi token dan mencocokkan `sub` (WSO2 User ID) terhadap tabel `application_pic_config` & `pic_approval_steps`.
+- **Autentikasi & Otorisasi Bearer Token (Host-Level Valve):** Seluruh request `Authorization: Bearer <WSO2IS_ACCESS_TOKEN>` dari `AsgardeoSPAClient` Console divalidasi secara otomatis oleh rantai Valve global `catalina-server.xml` (`AuthenticationValve` → `AuthorizationValve` → `CORSValve` → `TenantContextRewriteValve`) berdasarkan aturan `[[resource.access_control]]` di `deployment.toml` (`context = "(.*)/api/uam-uar/v1/(.*)"`, `secure = true`, `http_method = "all"`).
+- **Ekstraksi Konteks Aktor (In-JVM, Anti-Spoofing):** Webapp mengambil `AuthenticatedUser` dari `IdentityContext` / `PrivilegedCarbonContext` lalu menyelesaikan SCIM `userId` via `RealmService` / `AbstractUserStoreManager` dan mencocokkannya dengan `application_pic_config` & `pic_approval_steps` (`Drafter UAM/UAR`, `AO k`, `BPO k`).
+- **Koneksi Database PostgreSQL (`shared_db`):** Lookup JNDI `jdbc/IAM_UAM_UAR_DB` (`[datasource.IAM_UAM_UAR_DB]` di `deployment.toml`, fallback `jdbc/SHARED_DB`, menggunakan driver `postgresql-42.7.15.jar` bawaan) dengan plain JDBC `PreparedStatement` (tanpa Spring/ORM).
+- **Hot-Redeploy & CORS:** Salin `api#uam-uar#v1.war` ke `repository/deployment/server/webapps/` untuk hot-redeploy ~2–3 detik; `[cors]` di `deployment.toml` sudah mengizinkan `https://localhost:9001` & `https://localhost:9000`.
 
 ```mermaid
 flowchart LR
     FE["Frontend Console (apps/console: UAM, UAR, Dashboard, Tab UAM UAR)"]
-    WSO2["WSO2IS v7.3.x Native APIs (SCIM2 Users/Roles/Groups/Me, Applications, Sessions)"]
-    API["Custom UAM/UAR API / WSO2 MI (/api/uam-uar/v1/*)"]
-    DB[("PostgreSQL Governance DB (12 Tabel Governance & Master Parameter)")]
+    subgraph WSO2JVM["WSO2 Identity Server v7.3.1 (Embedded Tomcat 9 + OSGi JVM)"]
+        VALVE["AuthenticationValve + AuthorizationValve + CORSValve + TenantRewrite"]
+        NATIVE["WSO2IS Native APIs & OSGi Services (SCIM2 Users/Roles/Groups, Applications)"]
+        WAR["Custom JAX-RS Webapp: api#uam-uar#v1.war (CXFNonSpringJaxrsServlet)"]
+    end
+    DB[("PostgreSQL shared_db (6 Tabel Existing + 12 Tabel Governance via JNDI jdbc/IAM_UAM_UAR_DB)")]
 
-    FE -- "API Reuse: Search User, List App, Login Profile" --> WSO2
-    FE -- "API Needed: PIC Config, UAM, UAR, Dashboard, Audit" --> API
-    API -- "Verify JWT + Snapshot Roles + Provision / Revoke" --> WSO2
-    API -- "Read / Write Transactional & Audit Data" --> DB
+    FE -- "Bearer Token: /scim2/*, /api/server/v1/*" --> VALVE
+    FE -- "Bearer Token: /api/uam-uar/v1/*" --> VALVE
+    VALVE --> NATIVE
+    VALVE --> WAR
+    WAR -- "OSGi In-JVM Lookup (Users, Apps, Roles)" --> NATIVE
+    WAR -- "Plain JDBC Transactional Read / Write" --> DB
 ```
 
 ---
@@ -76,7 +80,7 @@ Meskipun WSO2IS memiliki *native workflow API* (`/api/server/v1/workflows`, `/ap
 
 ## 3. Bagian B — API Needed (Perlu Penambahan / Custom Backend API)
 
-Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplementasikan pada Backend Service / WSO2 Micro Integrator) dan terbagi dalam **6 domain fungsional** yang ringkas dan bebas duplikasi.
+Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplementasikan sebagai Custom JAX-RS Webapp **`api#uam-uar#v1.war`** di Embedded Tomcat WSO2IS v7.3.1) dan terbagi dalam **6 domain fungsional** yang ringkas dan bebas duplikasi.
 
 ---
 
@@ -390,7 +394,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "itemType": "MATRIX_CELL",
       "positionCode": "POS-101",
       "positionName": "Finance Analyst",
-      "wso2RoleId": "role-uuid-2",
+      "roleId": "role-uuid-2",
       "roleNameSnapshot": "Editor",
       "changeAction": "GRANT",
       "baselineGranted": false,
@@ -431,7 +435,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "itemType": "MATRIX_CELL",
       "positionId": "POS-101",
       "positionName": "Finance Analyst",
-      "wso2RoleId": "role-uuid-2",
+      "roleId": "role-uuid-2",
       "roleNameSnapshot": "Editor",
       "changeAction": "GRANT",
       "baselineGranted": false,
@@ -471,7 +475,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "matrixUpdates": [
     {
       "positionCode": "POS-101",
-      "wso2RoleId": "role-uuid-2",
+      "roleId": "role-uuid-2",
       "granted": false
     }
   ]
@@ -853,7 +857,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "results": [
     {
       "itemId": "item-uar-2",
-      "wso2RoleId": "role-uuid-2",
+      "roleId": "role-uuid-2",
       "targetUserId": "u-uuid-9",
       "status": "SUCCESS",
       "sessionsTerminated": true

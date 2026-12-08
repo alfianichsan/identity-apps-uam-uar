@@ -168,7 +168,7 @@
 #### `FRS-M4-05`: Granularitas 1 Baris per `User × Role`, 9 Opsi Dynamic LoV Tindak Lanjut UAR (API) & Approval `BPO 1..N` *(Referensi Bagian F)*
 - **Aturan Bisnis:**
   1. **Granularitas Tabel Review (`1 Baris = 1 Pasangan User × Role`):**
-     - Setiap baris pada tabel review UAR merepresentasikan kombinasi unik `(target_user_id, wso2_role_id)`. Jika seorang user memiliki $K$ role pada aplikasi tersebut, sistem merender tepat **$K$ baris terpisah** untuk user tersebut sehingga Drafter UAR & BPO dapat memilih tindak lanjut berbeda per role (misal *Delete Role* pada 1 role dan *OK according to assignment* pada role lainnya).
+     - Setiap baris pada tabel review UAR merepresentasikan kombinasi unik `(target_user_id, role_id)`. Jika seorang user memiliki $K$ role pada aplikasi tersebut, sistem merender tepat **$K$ baris terpisah** untuk user tersebut sehingga Drafter UAR & BPO dapat memilih tindak lanjut berbeda per role (misal *Delete Role* pada 1 role dan *OK according to assignment* pada role lainnya).
   2. **Pembagian Status User:**
      - Seluruh baris item diklasifikasikan menjadi **`User Active`** atau **`User Review`**. Untuk `User Review` yang memilih **`OK_ACCORDING_TO_ASSIGNMENT`** atau **`REQUEST_EXCEPTION`**, wajib melampirkan Berita Acara (BA) dengan masa berlaku maksimal 1 tahun.
   3. **9 Opsi Dynamic *List of Value* (LoV) Tindak Lanjut UAR dari API (`M_GENERAL_VARIABLE`):**
@@ -248,7 +248,7 @@ Inspeksi langsung terhadap [shared_added_table.sql](../database/existing/shared_
 | :--- | :---: | :--- |
 | **Konfigurasi PIC + Validasi SoD Mutual Exclusion (`FRS-M1-01`, `FRS-M1-02`)** | Tidak | `application_pic_config`, `pic_approval_steps` (dengan **`UNIQUE (pic_config_id, workflow_type, approver_user_id)`** untuk mencegah duplikat approver antar step + validasi API mencegah irisan Drafter vs AO/BPO), dan `pic_config_audit_logs`. |
 | **Set Waktu Terpisah UAM & UAR (`FRS-M1-03`, `FRS-M3-02`, `FRS-M4-02`)** | Tidak | Kolom **`uam_period_type`** & **`uar_period_type`** (`'QUARTERLY' | 'MONTHLY'`) langsung pada **`application_pic_config`** — tanpa kolom `selected_quarter`/`selected_month`/`selected_periods`; periode aktif dihitung otomatis dari tanggal kalender berjalan. |
-| **Matriks X-Y `Position × Role` (`FRS-M3-03`)** | Parsial | Tabel **`position_role_matrix`** memetakan `(tenant_domain, wso2_app_id, position_code, wso2_role_id)`. |
+| **Matriks X-Y `Position × Role` (`FRS-M3-03`)** | Parsial | Tabel **`position_role_matrix`** memetakan `(tenant_domain, application_id, position_code, role_id)`. |
 | **Direct User-App Activation/Deactivation & History (`FRS-M4-04`, di UAR)** | Parsial (`iam_user_application_access` menyimpan switch live) | Reuse `public.iam_user_application_access` + tabel **`user_application_status_logs`** (ref `uar_campaign_id`) + kolom `action_type` (`CERTIFY`, `DEACTIVATE_APP_USER`, `ACTIVATE_APP_USER`), `effective_date`, dan `reason` pada **`uar_review_item`** (tanpa mengubah `Position` & `Role`). |
 | **Dynamic List of Value (LoV) Tindak Lanjut UAR & Konfigurasi Umum (`FRS-M4-05`)** | Tidak | Tabel serbaguna **`m_general_variable`** dengan kolom pengelompokan **`entity_group`** (misal `'UAR_FOLLOW_UP_ACTION'`, `'APP_PERIOD_TYPE'`, `'SYSTEM_SLA_CONFIG'`), `variable_code`, `variable_label`, `description`, `sort_order`, `extra_config` (`JSONB`), dan `is_active` sehingga API dapat mengembalikan LoV dinamis tanpa *hardcode* di frontend. |
 | **Hierarchical Return Tracking `step - 1` (`FRS-M3-04`, `FRS-M4-05`)** | Tidak | Kolom **`returned_from_step`** & **`returned_to_step`** pada `uam_request`, `uam_approval_logs`, `uar_review_item`, dan `uar_approval_logs` (dengan DB `CHECK`: bila `action = 'RETURN'`, maka `returned_from_step >= 1 AND returned_to_step = returned_from_step - 1`). |
@@ -259,26 +259,26 @@ Inspeksi langsung terhadap [shared_added_table.sql](../database/existing/shared_
 
 ```mermaid
 erDiagram
-    %% (A) SUMBER MASTER WSO2IS API
-    WSO2_APPLICATION_REF {
-        varchar wso2_app_id PK "API: /api/server/v1/applications"
+    %% (A) SUMBER MASTER IDENTITY PROVIDER API
+    APPLICATION_REF {
+        varchar application_id PK "API: /api/server/v1/applications"
         varchar client_id "Bridge ke iam_user_application_access"
-        varchar app_name "Live dari WSO2IS"
+        varchar app_name "Live dari Identity Provider"
     }
 
-    WSO2_USER_REF {
-        varchar wso2_user_id PK "API: /scim2/Users"
-        varchar user_name "Live dari WSO2IS"
+    USER_REF {
+        varchar user_id PK "API: /scim2/Users"
+        varchar user_name "Live dari Identity Provider"
         varchar nik_claim "Bridge ke hr_user.nik"
     }
 
-    WSO2_ROLE_REF {
-        varchar wso2_role_id PK "API: /scim2/v2/Roles"
-        varchar wso2_app_id FK "audience.value"
+    ROLE_REF {
+        varchar role_id PK "API: /scim2/v2/Roles"
+        varchar application_id FK "audience.value"
         varchar role_name "Sumbu X Matriks UAM"
     }
 
-    WSO2_GROUP_REF {
+    GROUP_REF {
         varchar group_id PK "API: /scim2/Groups"
         varchar group_name "Bridge ke position_group_mapping"
     }
@@ -316,7 +316,7 @@ erDiagram
     POSITION_GROUP_MAPPING {
         int8 id PK "EXISTING"
         text position_code "Ref HR_USER.position_code"
-        text group_id "Ref WSO2_GROUP_REF"
+        text group_id "Ref GROUP_REF"
         bool is_active "1 Active Group per position_code"
     }
 
@@ -343,7 +343,7 @@ erDiagram
     APPLICATION_PIC_CONFIG {
         uuid id PK "NEW"
         varchar tenant_domain "Default carbon.super"
-        varchar wso2_app_id "UNIQUE per tenant_domain"
+        varchar application_id "UNIQUE per tenant_domain"
         varchar drafter_uam_user_id "SoD: tidak boleh ada di AO steps"
         varchar drafter_uar_user_id "SoD: tidak boleh ada di BPO steps"
         varchar uam_period_type "QUARTERLY atau MONTHLY (default QUARTERLY)"
@@ -371,16 +371,16 @@ erDiagram
     POSITION_ROLE_MATRIX {
         uuid id PK "NEW - FRS-M3-03"
         varchar tenant_domain "Tenant"
-        varchar wso2_app_id "Ref WSO2_APPLICATION_REF"
+        varchar application_id "Ref APPLICATION_REF"
         varchar position_code "Ref HR_USER.position_code"
-        varchar wso2_role_id "Ref WSO2_ROLE_REF"
+        varchar role_id "Ref ROLE_REF"
         boolean is_active "Boolean Granted(true)/Not Granted(false)"
     }
 
     UAM_REQUEST {
         uuid id PK "NEW - FRS-M3-03 & FRS-M3-04"
         varchar request_code UK "Misal UAM-2026-Q4-001"
-        varchar wso2_app_id "Ref WSO2_APPLICATION_REF"
+        varchar application_id "Ref APPLICATION_REF"
         uuid pic_config_id FK "Ref APPLICATION_PIC_CONFIG"
         varchar request_type "MATRIX_REVIEW, ACCESS_CHANGE"
         varchar review_year "Tahun Periode Aktif"
@@ -399,21 +399,21 @@ erDiagram
         uuid uam_request_id FK "Ref UAM_REQUEST"
         varchar item_type "MATRIX_CELL, USER_ROLE_CHANGE"
         varchar position_code "Ref HR_USER.position_code"
-        varchar target_user_id "Opsional Ref WSO2IS User"
-        varchar wso2_role_id "Ref WSO2_ROLE_REF"
+        varchar target_user_id "Opsional Ref USER_REF"
+        varchar role_id "Ref ROLE_REF"
         varchar change_action "GRANT, REVOKE, MODIFY, SNAPSHOT"
         text reason "Catatan perubahan matriks"
     }
 
     UAM_APPROVAL_LOGS {
-        uuid id PK "NEW - Return Berjenjang"
+        uuid id PK "NEW - Active-Holder & Return Berjenjang"
         uuid uam_request_id FK "Ref UAM_REQUEST"
         int step_order "0=Drafter, 1..N=AO pelaksana"
         int returned_from_step "Diisi saat RETURN (k)"
         int returned_to_step "Diisi saat RETURN (k - 1)"
         varchar actor_user_id "Pelaku"
         varchar actor_role "DRAFTER_UAM atau AO"
-        varchar action "SAVE_DRAFT, SUBMIT, RESUBMIT, APPROVE, RETURN"
+        varchar action "SAVE_DRAFT, REVISE, SUBMIT, RESUBMIT, APPROVE, RETURN"
         varchar from_status "Status Lama"
         varchar to_status "Status Baru"
         text remarks "Wajib saat RETURN"
@@ -422,7 +422,7 @@ erDiagram
 
     USER_APPLICATION_STATUS_LOGS {
         uuid id PK "NEW - FRS-M4-04 Audit Direct User-App (UAR)"
-        varchar wso2_app_id "Ref WSO2_APPLICATION_REF"
+        varchar application_id "Ref APPLICATION_REF"
         varchar client_id "Ref IAM_USER_APPLICATION_ACCESS"
         varchar target_user_id "Ref IAM_USER_APPLICATION_ACCESS"
         uuid uar_campaign_id FK "Ref UAR_CAMPAIGN Approved"
@@ -435,7 +435,7 @@ erDiagram
     UAR_CAMPAIGN {
         uuid id PK "NEW - Referensi Bagian F (Berakhir di Approved)"
         varchar campaign_code UK "Misal UAR-2026-12-001"
-        varchar wso2_app_id "Ref WSO2_APPLICATION_REF"
+        varchar application_id "Ref APPLICATION_REF"
         uuid pic_config_id FK "Ref APPLICATION_PIC_CONFIG"
         uuid baseline_uam_request_id FK "Opsional Ref UAM Approved"
         varchar review_year "Tahun Periode Aktif"
@@ -445,19 +445,21 @@ erDiagram
         varchar status "Draft, Pending, Returned, Approved"
         int total_bpo_steps "Total Step BPO"
         varchar drafter_user_id "Drafter UAR"
+        timestamptz approved_at "Waktu Final Approved"
     }
 
     UAR_REVIEW_ITEM {
         uuid id PK "NEW - 1 Baris per User x Role & 9 Opsi Dynamic LoV"
         uuid uar_campaign_id FK "Ref UAR_CAMPAIGN"
-        varchar target_user_id "Ref WSO2IS User (UNIQUE campaign+user+role)"
+        varchar target_user_id "Ref USER_REF (UNIQUE campaign+user+role)"
         varchar nik_snapshot "Ref HR_USER.nik"
         varchar position_code_snapshot "Posisi Saat Review (Utuh)"
-        varchar wso2_role_id "Ref WSO2_ROLE_REF (1 baris per role milik user)"
+        varchar role_id "Ref ROLE_REF (1 baris per role milik user)"
         varchar app_access_status "ACTIVE atau INACTIVE"
         varchar user_category "USER_ACTIVE atau USER_REVIEW"
         varchar follow_up_action_code "Ref M_GENERAL_VARIABLE (9 opsi entity_group='UAR_FOLLOW_UP_ACTION')"
         varchar action_type "CERTIFY, DEACTIVATE_APP_USER, ACTIVATE_APP_USER"
+        date effective_date "Tanggal efektif aktivasi/deaktivasi (opsional)"
         varchar target_role_name "Role tujuan (wajib utk ROLE_MODIFICATION)"
         varchar supporting_doc_ref "Ref BA Penugasan / BA Role / NDE + BA Exception"
         date supporting_doc_valid_until "Masa berlaku BA (maks. 1 tahun)"
@@ -469,7 +471,7 @@ erDiagram
     }
 
     UAR_APPROVAL_LOGS {
-        uuid id PK "NEW - Return Berjenjang"
+        uuid id PK "NEW - Active-Holder & Return Berjenjang"
         uuid uar_campaign_id FK "Ref UAR_CAMPAIGN"
         uuid uar_review_item_id FK "Opsional Ref Item"
         int step_order "0=Drafter, 1..N=BPO pelaksana"
@@ -477,7 +479,7 @@ erDiagram
         int returned_to_step "Diisi saat RETURN (m - 1)"
         varchar actor_user_id "Pelaku"
         varchar actor_role "DRAFTER_UAR atau BPO"
-        varchar action "POPULATE, SUBMIT, RESUBMIT, APPROVE, RETURN"
+        varchar action "POPULATE, REVISE, SUBMIT, RESUBMIT, APPROVE, RETURN"
         text remarks "Wajib saat RETURN"
         jsonb affected_item_ids "Daftar UUID Item Bulk"
         timestamptz acted_at "Timestamp"
@@ -487,15 +489,15 @@ erDiagram
     HR_USER ||--o{ HR_ENTRA_SYNC_JOB : "nik"
     HR_USER ||--o{ POSITION_GROUP_MAPPING : "position_code"
     POSITION_GROUP_MAPPING ||--o{ POSITION_GROUP_MAPPING_HISTORY : "mapping_id"
-    WSO2_GROUP_REF ||--o{ POSITION_GROUP_MAPPING : "group_id"
-    WSO2_USER_REF ||--o{ IAM_USER_APPLICATION_ACCESS : "user_id"
-    WSO2_APPLICATION_REF ||--o{ IAM_USER_APPLICATION_ACCESS : "client_id"
+    GROUP_REF ||--o{ POSITION_GROUP_MAPPING : "group_id"
+    USER_REF ||--o{ IAM_USER_APPLICATION_ACCESS : "user_id"
+    APPLICATION_REF ||--o{ IAM_USER_APPLICATION_ACCESS : "client_id"
 
-    WSO2_APPLICATION_REF ||--o| APPLICATION_PIC_CONFIG : "wso2_app_id"
-    WSO2_APPLICATION_REF ||--o{ WSO2_ROLE_REF : "audience"
-    WSO2_APPLICATION_REF ||--o{ POSITION_ROLE_MATRIX : "wso2_app_id"
+    APPLICATION_REF ||--o| APPLICATION_PIC_CONFIG : "application_id"
+    APPLICATION_REF ||--o{ ROLE_REF : "audience"
+    APPLICATION_REF ||--o{ POSITION_ROLE_MATRIX : "application_id"
     HR_USER ||--o{ POSITION_ROLE_MATRIX : "position_code"
-    WSO2_ROLE_REF ||--o{ POSITION_ROLE_MATRIX : "wso2_role_id"
+    ROLE_REF ||--o{ POSITION_ROLE_MATRIX : "role_id"
 
     APPLICATION_PIC_CONFIG ||--|{ PIC_APPROVAL_STEPS : "AO 1..N & BPO 1..N (SoD)"
     APPLICATION_PIC_CONFIG ||--o{ PIC_CONFIG_AUDIT_LOGS : "riwayat PIC & tipe periode"
@@ -597,10 +599,10 @@ erDiagram
 | **`APP_PERIOD_TYPE`** | `MONTHLY` | Monthly (Bulanan) | 2 | `{"defaultFor":"UAR"}` | `true` |
 
 ##### 8. `application_pic_config` — *[New Table — FRS-M1-01, FRS-M1-03]*
-- **Kegunaan:** Konfigurasi Drafter UAM, Drafter UAR, serta tipe periode jadwal (`uam_period_type` & `uar_period_type`: `'QUARTERLY' | 'MONTHLY'`) per aplikasi (`tenant_domain`, `wso2_app_id`). Tanpa kolom pilihan kuartal/bulan spesifik — periode aktif dievaluasi otomatis dari kalender berjalan. Aturan SoD `FRS-M1-02` memastikan `drafter_uam_user_id` tidak ada di `pic_approval_steps(AO)` dan `drafter_uar_user_id` tidak ada di `pic_approval_steps(BPO)`.
+- **Kegunaan:** Konfigurasi Drafter UAM, Drafter UAR, serta tipe periode jadwal (`uam_period_type` & `uar_period_type`: `'QUARTERLY' | 'MONTHLY'`) per aplikasi (`tenant_domain`, `application_id`). Tanpa kolom pilihan kuartal/bulan spesifik — periode aktif dievaluasi otomatis dari kalender berjalan. Aturan SoD `FRS-M1-02` memastikan `drafter_uam_user_id` tidak ada di `pic_approval_steps(AO)` dan `drafter_uar_user_id` tidak ada di `pic_approval_steps(BPO)`.
 - **Contoh Data:**
 
-| id | tenant_domain | wso2_app_id | drafter_uam_user_id | drafter_uar_user_id | uam_period_type | uar_period_type | version |
+| id | tenant_domain | application_id | drafter_uam_user_id | drafter_uar_user_id | uam_period_type | uar_period_type | version |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :-: |
 | cfg-001 | carbon.super | app-juliet-01 | u-wso2-901234 | u-wso2-901567 | MONTHLY | QUARTERLY | 2 |
 | cfg-002 | carbon.super | app-cls-02 | u-wso2-902001 | `null` | QUARTERLY | QUARTERLY | 1 |
@@ -628,7 +630,7 @@ erDiagram
 - **Kegunaan:** Baseline Matriks X-Y boolean (`Granted` = `is_active = true` / `Not Granted` = `false`) antara `Position (hr_user.position_code)` × `Role (WSO2IS Application Role)` per aplikasi.
 - **Contoh Data:**
 
-| id | wso2_app_id | position_code | position_name_snapshot | wso2_role_id | role_name_snapshot | is_active |
+| id | application_id | position_code | position_name_snapshot | role_id | role_name_snapshot | is_active |
 | :--- | :--- | :--- | :--- | :--- | :--- | :-: |
 | mtx-01 | app-juliet-01 | POS-101 | Finance Analyst | role-juliet-viewer | Viewer | true |
 | mtx-02 | app-juliet-01 | POS-101 | Finance Analyst | role-juliet-editor | Editor | true |
@@ -645,7 +647,7 @@ erDiagram
 - **Kegunaan:** Detail item perubahan matriks UAM (`MATRIX_CELL` dengan aksi `GRANT` / `REVOKE` untuk perubahan centang boolean, atau `USER_ROLE_CHANGE`). *(Aksi `DEACTIVATE_APP_USER` / `ACTIVATE_APP_USER` berada pada `uar_review_item` di modul UAR).*
 - **Contoh Data:**
 
-| id | uam_request_id | item_type | position_code | target_user_id | wso2_role_id | change_action | reason |
+| id | uam_request_id | item_type | position_code | target_user_id | role_id | change_action | reason |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | uami-1 | uam-01 | MATRIX_CELL | POS-101 | `null` | role-juliet-editor | GRANT | Penambahan hak akses Editor untuk Finance Analyst |
 
@@ -665,7 +667,7 @@ erDiagram
 - **Kegunaan:** Riwayat permanen perubahan status `ACTIVE ↔ INACTIVE` sebagai pendamping `public.iam_user_application_access` hasil keputusan UAR (`uar_campaign_id` yang telah `Approved`).
 - **Contoh Data:**
 
-| id | wso2_app_id | client_id | target_user_id | uar_campaign_id | previous_status | new_status | effective_date | reason | changed_by_user_id |
+| id | application_id | client_id | target_user_id | uar_campaign_id | previous_status | new_status | effective_date | reason | changed_by_user_id |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | uasl-1 | app-juliet-01 | client-juliet-prod | u-wso2-901567 | uar-01 | ACTIVE | INACTIVE | 2026-12-06 | Cuti panjang 3 bulan; Position & Role utuh | u-it-telin-01 |
 
@@ -673,12 +675,12 @@ erDiagram
 - **Kegunaan:** Header campaign sertifikasi periodik & pengelolaan status akses langsung user per aplikasi (lanjutan dari baseline UAM), berakhir pada `Approved` untuk handover IT Telin.
 - **Contoh Data:**
 
-| id | campaign_code | wso2_app_id | baseline_uam_request_id | name | review_year | review_period | nde_number | status | total_bpo_steps |
+| id | campaign_code | application_id | baseline_uam_request_id | name | review_year | review_period | nde_number | status | total_bpo_steps |
 | :--- | :--- | :--- | :--- | :--- | :-: | :-: | :--- | :--- | :-: |
 | uar-01 | UAR-2026-Q4-001 | app-juliet-01 | uam-01 | Review Akses JULIET Q4 2026 | 2026 | Q4 | NDE-088/IAM/2026 | Returned | 2 |
 
 ##### 17. `uar_review_item` — *[New Table — FRS-M4-04 & FRS-M4-05 1 Baris per User × Role, 9 Opsi LoV & Return Berjenjang]*
-- **Kegunaan:** Item akses pada level **1 baris per pasangan unik `(target_user_id, wso2_role_id)`** (jika satu user memiliki 3 role, tercatat 3 baris terpisah) dengan `app_access_status` (`ACTIVE`/`INACTIVE`), `user_category` (`USER_ACTIVE`/`USER_REVIEW`), **`follow_up_action_code`** (mengacu ke 9 opsi `m_general_variable.variable_code` dengan `entity_group = 'UAR_FOLLOW_UP_ACTION'`), tipe aksi `action_type` (`CERTIFY`, `DEACTIVATE_APP_USER`, `ACTIVATE_APP_USER`), `target_role_name`, `supporting_doc_ref`, `supporting_doc_valid_until`, serta kolom `current_bpo_step`, `returned_from_step`, dan `returned_to_step`.
+- **Kegunaan:** Item akses pada level **1 baris per pasangan unik `(target_user_id, role_id)`** (jika satu user memiliki 3 role, tercatat 3 baris terpisah) dengan `app_access_status` (`ACTIVE`/`INACTIVE`), `user_category` (`USER_ACTIVE`/`USER_REVIEW`), **`follow_up_action_code`** (mengacu ke 9 opsi `m_general_variable.variable_code` dengan `entity_group = 'UAR_FOLLOW_UP_ACTION'`), tipe aksi `action_type` (`CERTIFY`, `DEACTIVATE_APP_USER`, `ACTIVATE_APP_USER`), `effective_date`, `target_role_name`, `supporting_doc_ref`, `supporting_doc_valid_until`, serta kolom `current_bpo_step`, `returned_from_step`, dan `returned_to_step`.
 - **Contoh Data (menunjukkan `u-wso2-901234` muncul 2 baris untuk role `Viewer` dan `Editor` dengan tindak lanjut berbeda per role, serta skenario return berjenjang):**
 
 | id | uar_campaign_id | target_user_id | role_name_snapshot | app_access_status | user_category | follow_up_action_code | action_type | status | current_bpo_step | returned_from_step | returned_to_step |

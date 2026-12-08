@@ -8,8 +8,8 @@
 -- UUID Function : Built-in gen_random_uuid() (PostgreSQL 13+, no extension required)
 --
 -- Hybrid Architecture & Existing-Table Reconciliation Note:
---   1. WSO2IS Native Masters (Applications, Users, Roles, Groups) are NOT duplicated
---      and are referenced via indexed VARCHAR columns (wso2_app_id, wso2_role_id, etc.).
+--   1. Identity Provider Native Masters (Applications, Users, Roles, Groups) are NOT
+--      duplicated and are referenced via indexed VARCHAR columns (application_id, role_id, etc.).
 --   2. Existing Team Tables in shared_added_table.sql (public.hr_user,
 --      public.hr_entra_user_mapping, public.hr_entra_sync_job,
 --      public.iam_user_application_access, public.position_group_mapping,
@@ -84,7 +84,7 @@ COMMENT ON COLUMN m_general_variable.extra_config IS
 CREATE TABLE IF NOT EXISTS application_pic_config (
     id                  UUID         NOT NULL DEFAULT gen_random_uuid(),
     tenant_domain       VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id         VARCHAR(64)  NOT NULL,
+    application_id      VARCHAR(64)  NOT NULL,
     drafter_uam_user_id VARCHAR(64)  NULL,
     drafter_uar_user_id VARCHAR(64)  NULL,
     uam_period_type     VARCHAR(20)  NOT NULL DEFAULT 'QUARTERLY',
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS application_pic_config (
     CONSTRAINT pk_application_pic_config
         PRIMARY KEY (id),
     CONSTRAINT uq_application_pic_config_tenant_app
-        UNIQUE (tenant_domain, wso2_app_id),
+        UNIQUE (tenant_domain, application_id),
     CONSTRAINT chk_app_pic_version_positive
         CHECK (version >= 1),
     CONSTRAINT chk_app_pic_drafter_uam_valid
@@ -119,8 +119,8 @@ CREATE TABLE IF NOT EXISTS application_pic_config (
 
 COMMENT ON TABLE application_pic_config IS
     'Konfigurasi PIC & tipe periode jadwal (uam_period_type, uar_period_type) tingkat aplikasi untuk Tab UAM UAR (#tab=application-pic); UAM dan UAR dapat dikonfigurasi secara independen.';
-COMMENT ON COLUMN application_pic_config.wso2_app_id IS
-    'Referensi logis ke WSO2IS Application ID (/api/server/v1/applications/{id}).';
+COMMENT ON COLUMN application_pic_config.application_id IS
+    'Referensi logis ke Application ID pada Identity Provider (/api/server/v1/applications/{id}).';
 COMMENT ON COLUMN application_pic_config.drafter_uam_user_id IS
     'Referensi logis ke WSO2IS SCIM2 User ID untuk Drafter UAM (NULL bila UAM belum dikonfigurasi pada aplikasi ini).';
 COMMENT ON COLUMN application_pic_config.drafter_uar_user_id IS
@@ -132,18 +132,18 @@ COMMENT ON COLUMN application_pic_config.uar_period_type IS
 
 
 -- -----------------------------------------------------------------------------
--- 2. POSITION_ROLE_MATRIX
+-- 3. POSITION_ROLE_MATRIX
 --    Baseline mapping between HR Position (public.hr_user.position_code, Y-axis)
---    and WSO2IS Application Role (wso2_role_id, X-axis) per application (FR-04).
+--    and Application Role (role_id, X-axis) per application (FRS-M3-03).
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS position_role_matrix (
     id                     UUID         NOT NULL DEFAULT gen_random_uuid(),
     tenant_domain          VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id            VARCHAR(64)  NOT NULL,
+    application_id         VARCHAR(64)  NOT NULL,
     position_code          VARCHAR(64)  NOT NULL,
     position_name_snapshot VARCHAR(255) NOT NULL,
     unit_name_snapshot     VARCHAR(255) NULL,
-    wso2_role_id           VARCHAR(64)  NOT NULL,
+    role_id                VARCHAR(64)  NOT NULL,
     role_name_snapshot     VARCHAR(255) NOT NULL,
     is_active              BOOLEAN      NOT NULL DEFAULT TRUE,
     created_by             VARCHAR(64)  NOT NULL,
@@ -154,19 +154,19 @@ CREATE TABLE IF NOT EXISTS position_role_matrix (
     CONSTRAINT pk_position_role_matrix
         PRIMARY KEY (id),
     CONSTRAINT uq_position_role_matrix_mapping
-        UNIQUE (tenant_domain, wso2_app_id, position_code, wso2_role_id)
+        UNIQUE (tenant_domain, application_id, position_code, role_id)
 );
 
 COMMENT ON TABLE position_role_matrix IS
-    'Baseline pemetaan resmi Jabatan (public.hr_user.position_code) ke Role Aplikasi WSO2IS untuk Tabel Matriks X-Y UAM (FR-04) dan validasi UAR.';
+    'Baseline pemetaan resmi Jabatan (public.hr_user.position_code) ke Role Aplikasi untuk Tabel Matriks X-Y UAM (FRS-M3-03) dan validasi UAR.';
 COMMENT ON COLUMN position_role_matrix.position_code IS
     'Referensi logis ke public.hr_user.position_code dan public.position_group_mapping.position_code.';
-COMMENT ON COLUMN position_role_matrix.wso2_role_id IS
-    'Referensi logis ke WSO2IS Application Role ID (/scim2/v2/Roles).';
+COMMENT ON COLUMN position_role_matrix.role_id IS
+    'Referensi logis ke Application Role ID (/scim2/v2/Roles).';
 
 
 -- -----------------------------------------------------------------------------
--- 3. PIC_APPROVAL_STEPS
+-- 4. PIC_APPROVAL_STEPS
 --    Sequential approval chain for AO (Application Owner 1..N) & BPO (1..N)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS pic_approval_steps (
@@ -232,15 +232,14 @@ COMMENT ON TABLE pic_config_audit_logs IS
 
 -- -----------------------------------------------------------------------------
 -- 6. UAM_REQUEST
---    UAM ticket header supporting MATRIX_REVIEW, ACCESS_CHANGE, and
---    USER_APP_STATUS_CHANGE (Direct User Deactivation/Activation — FR-06).
---    Ends at final 'Approved' status for manual handover to IT Telin.
+--    UAM ticket header supporting MATRIX_REVIEW and ACCESS_CHANGE (Boolean
+--    Position x Role matrix). Ends at final 'Approved' for manual IT Telin handover.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uam_request (
     id                  UUID         NOT NULL DEFAULT gen_random_uuid(),
     request_code        VARCHAR(50)  NOT NULL,
     tenant_domain       VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id         VARCHAR(64)  NOT NULL,
+    application_id      VARCHAR(64)  NOT NULL,
     pic_config_id       UUID         NOT NULL,
     name                VARCHAR(255) NOT NULL,
     request_type        VARCHAR(30)  NOT NULL,
@@ -298,7 +297,7 @@ COMMENT ON COLUMN uam_request.review_period IS
 
 
 -- -----------------------------------------------------------------------------
--- 6. UAM_REQUEST_ITEMS
+-- 7. UAM_REQUEST_ITEMS
 --    Line items of a UAM request (Boolean GRANT / REVOKE on Position x Role).
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS uam_request_items (
@@ -308,7 +307,7 @@ CREATE TABLE IF NOT EXISTS uam_request_items (
     position_code       VARCHAR(64)  NULL,
     position_name       VARCHAR(255) NULL,
     target_user_id      VARCHAR(64)  NULL,
-    wso2_role_id        VARCHAR(64)  NOT NULL,
+    role_id             VARCHAR(64)  NOT NULL,
     role_name_snapshot  VARCHAR(255) NULL,
     change_action       VARCHAR(25)  NOT NULL,
     reason              TEXT         NULL,
@@ -379,7 +378,7 @@ CREATE TABLE IF NOT EXISTS uam_approval_logs (
     CONSTRAINT chk_uam_approval_logs_actor_role
         CHECK (actor_role IN ('DRAFTER_UAM', 'AO')),
     CONSTRAINT chk_uam_approval_logs_action
-        CHECK (action IN ('SAVE_DRAFT', 'SUBMIT', 'RESUBMIT', 'APPROVE', 'RETURN')),
+        CHECK (action IN ('SAVE_DRAFT', 'REVISE', 'SUBMIT', 'RESUBMIT', 'APPROVE', 'RETURN')),
     CONSTRAINT chk_uam_approval_logs_from_status
         CHECK (from_status IS NULL OR from_status IN ('Draft', 'Pending', 'Returned', 'Approved')),
     CONSTRAINT chk_uam_approval_logs_to_status
@@ -411,7 +410,7 @@ CREATE TABLE IF NOT EXISTS uar_campaign (
     id                      UUID         NOT NULL DEFAULT gen_random_uuid(),
     campaign_code           VARCHAR(50)  NOT NULL,
     tenant_domain           VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id             VARCHAR(64)  NOT NULL,
+    application_id          VARCHAR(64)  NOT NULL,
     pic_config_id           UUID         NOT NULL,
     baseline_uam_request_id UUID         NULL,
     name                    VARCHAR(255) NOT NULL,
@@ -424,6 +423,7 @@ CREATE TABLE IF NOT EXISTS uar_campaign (
     total_bpo_steps         INTEGER      NOT NULL,
     drafter_user_id         VARCHAR(64)  NOT NULL,
     return_count            INTEGER      NOT NULL DEFAULT 0,
+    approved_at             TIMESTAMPTZ  NULL,
     created_by              VARCHAR(64)  NOT NULL,
     updated_by              VARCHAR(64)  NOT NULL,
     created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -471,12 +471,13 @@ CREATE TABLE IF NOT EXISTS uar_review_item (
     position_code_snapshot      VARCHAR(64)  NULL,
     position_snapshot           VARCHAR(255) NULL,
     previous_position_snapshot  VARCHAR(255) NULL,
-    wso2_role_id                VARCHAR(64)  NOT NULL,
+    role_id                     VARCHAR(64)  NOT NULL,
     role_name_snapshot          VARCHAR(255) NOT NULL,
     app_access_status           VARCHAR(20)  NOT NULL DEFAULT 'ACTIVE',
     user_category               VARCHAR(20)  NOT NULL DEFAULT 'USER_ACTIVE',
     follow_up_action_code       VARCHAR(100) NOT NULL DEFAULT 'OK_ACCORDING_TO_ASSIGNMENT',
     action_type                 VARCHAR(30)  NOT NULL DEFAULT 'CERTIFY',
+    effective_date              DATE         NULL,
     target_role_name            VARCHAR(255) NULL,
     supporting_doc_ref          VARCHAR(255) NULL,
     supporting_doc_valid_until  DATE         NULL,
@@ -503,7 +504,7 @@ CREATE TABLE IF NOT EXISTS uar_review_item (
         REFERENCES uar_campaign (id)
         ON DELETE CASCADE,
     CONSTRAINT uq_uar_review_item_campaign_user_role
-        UNIQUE (uar_campaign_id, target_user_id, wso2_role_id),
+        UNIQUE (uar_campaign_id, target_user_id, role_id),
     CONSTRAINT chk_uar_review_item_app_access_status
         CHECK (app_access_status IN ('ACTIVE', 'INACTIVE')),
     CONSTRAINT chk_uar_review_item_user_category
@@ -533,14 +534,14 @@ COMMENT ON COLUMN uar_review_item.follow_up_action_code IS
 
 
 -- -----------------------------------------------------------------------------
--- 10. USER_APPLICATION_STATUS_LOGS
+-- 11. USER_APPLICATION_STATUS_LOGS
 --     Immutable governance history companion for existing
 --     public.iam_user_application_access (linked to Approved UAR campaign)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS user_application_status_logs (
     id                 UUID         NOT NULL DEFAULT gen_random_uuid(),
     tenant_domain      VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
-    wso2_app_id        VARCHAR(64)  NOT NULL,
+    application_id     VARCHAR(64)  NOT NULL,
     client_id          VARCHAR(128) NOT NULL,
     target_user_id     VARCHAR(64)  NOT NULL,
     uar_campaign_id    UUID         NULL,
@@ -612,7 +613,7 @@ CREATE TABLE IF NOT EXISTS uar_approval_logs (
     CONSTRAINT chk_uar_approval_logs_actor_role
         CHECK (actor_role IN ('DRAFTER_UAR', 'BPO')),
     CONSTRAINT chk_uar_approval_logs_action
-        CHECK (action IN ('POPULATE', 'SUBMIT', 'RESUBMIT', 'APPROVE', 'RETURN')),
+        CHECK (action IN ('POPULATE', 'REVISE', 'SUBMIT', 'RESUBMIT', 'APPROVE', 'RETURN')),
     CONSTRAINT chk_uar_approval_logs_return_remarks
         CHECK (action <> 'RETURN' OR (remarks IS NOT NULL AND LENGTH(TRIM(remarks)) > 0)),
     CONSTRAINT chk_uar_approval_logs_return_steps
@@ -637,27 +638,27 @@ COMMENT ON TABLE uar_approval_logs IS
 -- INDEXES (Foreign Keys, WSO2IS & Existing-Table References, Dashboard Queries)
 -- =============================================================================
 
--- 0. m_general_variable
+-- 1. m_general_variable
 CREATE INDEX IF NOT EXISTS idx_m_general_variable_group_active
     ON m_general_variable (entity_group, is_active, sort_order);
 
--- 1. application_pic_config
-CREATE INDEX IF NOT EXISTS idx_app_pic_config_wso2_app_id
-    ON application_pic_config (wso2_app_id);
+-- 2. application_pic_config
+CREATE INDEX IF NOT EXISTS idx_app_pic_config_application_id
+    ON application_pic_config (application_id);
 CREATE INDEX IF NOT EXISTS idx_app_pic_config_drafter_uam
     ON application_pic_config (drafter_uam_user_id) WHERE drafter_uam_user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_app_pic_config_drafter_uar
     ON application_pic_config (drafter_uar_user_id) WHERE drafter_uar_user_id IS NOT NULL;
 
--- 2. position_role_matrix
+-- 3. position_role_matrix
 CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_tenant_app_active
-    ON position_role_matrix (tenant_domain, wso2_app_id, is_active);
+    ON position_role_matrix (tenant_domain, application_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_position_code
     ON position_role_matrix (position_code);
-CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_wso2_role_id
-    ON position_role_matrix (wso2_role_id);
+CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_role_id
+    ON position_role_matrix (role_id);
 
--- 3. pic_approval_steps
+-- 4. pic_approval_steps
 CREATE INDEX IF NOT EXISTS idx_pic_approval_steps_config_type
     ON pic_approval_steps (pic_config_id, workflow_type, step_order);
 CREATE INDEX IF NOT EXISTS idx_pic_approval_steps_approver_user
@@ -673,9 +674,9 @@ CREATE INDEX IF NOT EXISTS idx_pic_audit_logs_changed_by
 CREATE INDEX IF NOT EXISTS idx_uam_request_pic_config_id
     ON uam_request (pic_config_id);
 CREATE INDEX IF NOT EXISTS idx_uam_request_tenant_app_status
-    ON uam_request (tenant_domain, wso2_app_id, status);
+    ON uam_request (tenant_domain, application_id, status);
 CREATE INDEX IF NOT EXISTS idx_uam_request_app_period
-    ON uam_request (wso2_app_id, review_year, review_period);
+    ON uam_request (application_id, review_year, review_period);
 CREATE INDEX IF NOT EXISTS idx_uam_request_type_status
     ON uam_request (request_type, status);
 CREATE INDEX IF NOT EXISTS idx_uam_request_drafter_status
@@ -690,12 +691,15 @@ CREATE INDEX IF NOT EXISTS idx_uam_request_items_request_id
     ON uam_request_items (uam_request_id);
 CREATE INDEX IF NOT EXISTS idx_uam_request_items_target_user_id
     ON uam_request_items (target_user_id) WHERE target_user_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_uam_request_items_wso2_role_id
-    ON uam_request_items (wso2_role_id) WHERE wso2_role_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_uam_request_items_role_id
+    ON uam_request_items (role_id);
 CREATE INDEX IF NOT EXISTS idx_uam_request_items_position_code
     ON uam_request_items (position_code) WHERE position_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_uam_request_items_type_action
     ON uam_request_items (uam_request_id, item_type, change_action);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_uam_request_items_matrix_cell
+    ON uam_request_items (uam_request_id, position_code, role_id)
+    WHERE item_type = 'MATRIX_CELL';
 
 -- 8. uam_approval_logs
 CREATE INDEX IF NOT EXISTS idx_uam_approval_logs_request_acted
@@ -703,23 +707,15 @@ CREATE INDEX IF NOT EXISTS idx_uam_approval_logs_request_acted
 CREATE INDEX IF NOT EXISTS idx_uam_approval_logs_actor_user
     ON uam_approval_logs (actor_user_id);
 
--- 9. user_application_status_logs
-CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_user_client
-    ON user_application_status_logs (target_user_id, client_id, changed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_app_changed
-    ON user_application_status_logs (wso2_app_id, changed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_uar_campaign
-    ON user_application_status_logs (uar_campaign_id);
-
--- 10. uar_campaign
+-- 9. uar_campaign
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_pic_config_id
     ON uar_campaign (pic_config_id);
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_baseline_uam_id
     ON uar_campaign (baseline_uam_request_id);
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_tenant_app_status
-    ON uar_campaign (tenant_domain, wso2_app_id, status);
+    ON uar_campaign (tenant_domain, application_id, status);
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_app_period
-    ON uar_campaign (wso2_app_id, review_year, review_period);
+    ON uar_campaign (application_id, review_year, review_period);
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_year_period_status
     ON uar_campaign (review_year, review_period, status);
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_drafter_status
@@ -729,19 +725,27 @@ CREATE INDEX IF NOT EXISTS idx_uar_campaign_status_due_date
 CREATE INDEX IF NOT EXISTS idx_uar_campaign_created_at
     ON uar_campaign (created_at DESC);
 
--- 11. uar_review_item
+-- 10. uar_review_item
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_campaign_status
     ON uar_review_item (uar_campaign_id, status);
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_target_user_id
     ON uar_review_item (target_user_id);
-CREATE INDEX IF NOT EXISTS idx_uar_review_item_wso2_role_id
-    ON uar_review_item (wso2_role_id);
+CREATE INDEX IF NOT EXISTS idx_uar_review_item_role_id
+    ON uar_review_item (role_id);
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_app_access_status
     ON uar_review_item (uar_campaign_id, app_access_status);
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_bpo_step
     ON uar_review_item (uar_campaign_id, status, current_bpo_step);
 CREATE INDEX IF NOT EXISTS idx_uar_review_item_follow_up_action
     ON uar_review_item (follow_up_action_code);
+
+-- 11. user_application_status_logs
+CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_user_client
+    ON user_application_status_logs (target_user_id, client_id, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_app_changed
+    ON user_application_status_logs (application_id, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_app_status_logs_uar_campaign
+    ON user_application_status_logs (uar_campaign_id);
 
 -- 12. uar_approval_logs
 CREATE INDEX IF NOT EXISTS idx_uar_approval_logs_campaign_acted

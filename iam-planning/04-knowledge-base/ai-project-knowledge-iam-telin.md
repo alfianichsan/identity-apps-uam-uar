@@ -233,15 +233,46 @@ export interface PICAssignment {
 
 ---
 
-## 9. Referensi Arsitektur Custom Backend API pada WSO2IS v7.3.x
+## 9. Keputusan Arsitektur Backend API Embedded pada WSO2IS v7.3.1 (Locked — Tanpa Standalone Terpisah)
 
-Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL pada Fase 2 (berdampingan dengan `shared_added_table.sql`), terdapat **3 opsi arsitektur resmi** yang kompatibel dengan WSO2 Identity Server v7.3.x:
+Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL (`shared_db`, berdampingan dengan `shared_added_table.sql`) pada Fase 2 **tanpa menambah server/service standalone terpisah**, arsitektur backend IAM-Telin **dikunci pada Custom JAX-RS Web Application (`api#uam-uar#v1.war`)** di dalam Embedded Tomcat 9 (`9.0.113`) milik **WSO2 Identity Server v7.3.1** (`wso2is-7.3.1-IAM`).
 
-| Opsi | Pola Arsitektur | Mekanisme Auth & Koneksi DB | Kelebihan & Risiko | Rekomendasi |
-| :--- | :--- | :--- | :--- | :--- |
-| **Opsi 1** | **Custom JAX-RS Webapp (`.war`)** di-deploy langsung ke Embedded Tomcat WSO2IS (`repository/deployment/server/webapps/`) | Autentikasi memakai **WSO2IS OAuth2 Valve** bawaan (`ResourceAccessControl` di `deployment.toml`); koneksi PostgreSQL lewat **JNDI Datasource** di `deployment.toml`. | Latency paling rendah & satu server fisik; namun terikat erat pada lifecycle JVM WSO2IS dan membutuhkan re-verifikasi setiap upgrade/patch WSO2IS. | Opsi alternatif jika tidak ada server middleware terpisah. |
-| **Opsi 2** | **WSO2 Micro Integrator (MI)** sebagai BFF & API Layer | Memvalidasi Bearer JWT token via WSO2IS JWKS / Introspection, mengorkestrasi panggilan SCIM 2.0 (`/scim2/Users`, `/scim2/v2/Roles`) + koneksi JDBC/DSS langsung ke PostgreSQL. | **Zero modifikasi biner WSO2IS**, upgrade-safe, native di ekosistem WSO2, ideal untuk orkestrasi lintas HRIS + WSO2IS + Governance DB. | **Rekomendasi Utama (Primary)** |
-| **Opsi 3** | **Standalone Backend Service** (Spring Boot / NestJS / Go) | Validasi token Console melalui **WSO2IS OAuth2 Introspection (`/oauth2/introspect`)** atau **JWKS (`/oauth2/jwks`)**; akses PostgreSQL langsung via ORM/SQL. | Fleksibilitas penuh untuk logika state machine kompleks (return berjenjang, audit trail, export CSV/Excel, scheduler) dan mudah diuji otomatis. | Rekomendasi kuat bila tim lebih dominan Java/TypeScript dibanding Synapse XML MI. |
+### 9.1. Perbandingan 2 Opsi Native WSO2IS
+
+| Aspek | **Opsi Terpilih: Custom JAX-RS `.war` (`api#uam-uar#v1.war`)** | Alternatif: Custom OSGi Bundle (`.jar` di `dropins/`) |
+| :--- | :--- | :--- |
+| **Lokasi Deploy** | `<IS_HOME>/repository/deployment/server/webapps/api#uam-uar#v1.war` (context `/api/uam-uar/v1` & `/t/{tenant}/api/uam-uar/v1`) | `<IS_HOME>/repository/components/dropins/` |
+| **Auth Bearer Token** | Host-level global **`AuthenticationValve`** & **`AuthorizationValve`** + `[[resource.access_control]]` di `deployment.toml` | Registrasi servlet manual via `HttpService`, konfigurasi lebih kompleks |
+| **Database (`shared_db`)** | Plain JDBC via JNDI `jdbc/IAM_UAM_UAR_DB` (`[datasource.IAM_UAM_UAR_DB]`, fallback `jdbc/SHARED_DB`), driver `postgresql-42.7.15.jar` bawaan | Sama, namun memerlukan manajemen manual `Import-Package` OSGi |
+| **OSGi Service In-JVM** | Penuh via `PrivilegedCarbonContext.getOSGiService(...)` (`<Environments>CXF3,Carbon</Environments>`) | Penuh via Declarative Services (`@Reference`) |
+| **Hot-Redeploy** | **~2–3 detik tanpa restart WSO2IS** (salin `.war` ke `webapps/`) | Wajib restart JVM WSO2IS tiap perubahan |
+
+### 9.2. Spesifikasi Runtime & Konfigurasi `deployment.toml` (Terverifikasi pada `wso2is-7.3.1-IAM`)
+
+- **Modul Maven:** `backend/uam-uar-api/` (`packaging=war`, `finalName=api#uam-uar#v1`), Java 21, Maven 3.9, **`org.apache.cxf.jaxrs.servlet.CXFNonSpringJaxrsServlet`** (*zero Spring XML*, *zero ORM*), `META-INF/webapp-classloading.xml` (`ParentFirst=false`, `<Environments>CXF3,Carbon</Environments>`), `META-INF/context.xml` (`JarScanFilter tldSkip="*.*"` tanpa menduplikasi Valve global).
+- **Ekstraksi Konteks User (Anti-Spoofing):** Token Bearer dari Console divalidasi oleh `AuthenticationValve`; backend mengambil `AuthenticatedUser` dari `IdentityContext` / `PrivilegedCarbonContext` lalu menyelesaikan SCIM `userId` via `RealmService` / `AbstractUserStoreManager` untuk otorisasi peran nyata (`Drafter UAM/UAR`, `AO k`, `BPO k`).
+- **Snippet `<IS_HOME>/repository/conf/deployment.toml`:**
+  ```toml
+  [datasource.IAM_UAM_UAR_DB]
+  id = "IAM_UAM_UAR_DB"
+  url = "jdbc:postgresql://localhost:5432/shared_db"
+  username = "admin"
+  password = "admin"
+  driver = "org.postgresql.Driver"
+  pool_options.maxActive = 30
+  pool_options.maxWait = 60000
+  pool_options.testOnBorrow = true
+  pool_options.validationQuery = "SELECT 1"
+
+  [[resource.access_control]]
+  context = "(.*)/api/uam-uar/v1(.*)"
+  secure = true
+  http_method = "GET,POST,PUT,PATCH,DELETE"
+
+  [tenant_context.rewrite]
+  custom_webapps = ["/api/uam-uar/v1/"]
+  ```
+- **CORS & Frontend Origin:** `[cors]` di `deployment.toml` sudah mengizinkan `https://localhost:9001` & `https://localhost:9000` (`GET, POST, PUT, PATCH, DELETE, OPTIONS`), sehingga `apps/console` (`serverOrigin = https://localhost:9443`) memanggil `${serverOrigin}/api/uam-uar/v1/*` langsung via `AsgardeoSPAClient` tanpa webpack proxy tambahan.
 
 ---
 
@@ -264,10 +295,17 @@ Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL pada Fase 2 (be
   - `[DONE] Perapian Minimalis Tabel Matriks UAM (S5-08)`: Menghapus teks pengantar sebelum tabel matriks, menghapus chip `"Mode Edit Aktif"`/`"Mode Lihat"`, menghapus legenda perubahan vs baseline (`renderMatrixLegend` & `draftChanges`), serta merapikan kolom sticky `Position` agar hanya menampilkan `position.name` tanpa jumlah user maupun kode/unit (`apps/console/src/pages/uam/index.tsx` & `styles.tsx`), sambil mempertahankan sticky scroll, badge sel `+ Ditambahkan`/`− Dicabut`, dan Active-Holder Editing.
   - `[DONE] Standarisasi 9 Opsi LoV Tindak Lanjut UAR Bahasa Inggris (S5-09)`: Memperbarui seluruh 9 opsi LoV `UAR_FOLLOW_UP_ACTION` di `apps/console/src/pages/uar/`, `requirement.md`, `uam-uar-analysis.md`, `api-specification-uam-uar.md`, dan seed SQL `01_uam_uar_schema.sql` ke label Bahasa Inggris resmi sesuai referensi Bagian F.4 (`OK according to assignment`, `Role Modification`, `Request Exception`, `Delete Role`, `Delete due to retirement`, `Delete for not logging in > 90 days`, `Delete because it doesn't match UAM`, `Delete due to mutation and/or promotion`, dan `DELETE_USER_FROM_APPLICATION`: `Delete User from Application`) tanpa prefix `4.a`–`4.h`, dengan migrasi *graceful fallback* bagi data `localStorage` lama.
   - `[DONE] Active-Holder Editing Modul UAR (S5-10)`: Menambahkan `canEditUARItem`, `canEditUARRequest`, `diffUARItems`, dan `appendUARRevisionLog` pada `apps/console/src/pages/uar/model.ts` & `index.tsx` sehingga step `0` (`Draft`/`Returned`) hanya dapat diedit oleh `Drafter UAR`, step `k` (`Pending`/`Returned`) dapat diedit langsung oleh `BPO k` aktif (9 opsi LoV Bahasa Inggris, dokumen pendukung/role tujuan, justifikasi, *bulk action*, dan *Simpan Revisi*) dengan pencatatan `Revisi Item UAR (BPO k / Drafter UAR)` otomatis pada `Riwayat Tindakan UAR` saat Submit/Approve/Return serta penegakan validasi BA/Role/NDE saat `APPROVE`, sementara non-pemegang step dan status `Approved` sepenuhnya *read-only* tanpa banner/chip mode tambahan di atas tabel; menyinkronkan seluruh dokumen `iam-planning/`.
+  - `[DONE] Migrasi DDL Governance PostgreSQL shared_db (P2-01)`: Mengeksekusi [01_uam_uar_schema.sql](../database/proposed/01_uam_uar_schema.sql) hasil refactoring (**0 kolom/index berunsur `wso2`**: `wso2_app_id → application_id`, `wso2_role_id → role_id`; penambahan aksi `'REVISE'` pada `uam_approval_logs` & `uar_approval_logs`, `uar_campaign.approved_at`, `uar_review_item.effective_date`, dan partial unique index `uq_uam_request_items_matrix_cell`) secara transaksional & idempoten pada database **`shared_db`** (PostgreSQL 16.14, container `postgres-wso2is`), menghasilkan **12 tabel governance baru** + **47 index** + **12 baris seed `m_general_variable`** (9 opsi English `UAR_FOLLOW_UP_ACTION`, 1 `SYSTEM_SLA_CONFIG`, 2 `APP_PERIOD_TYPE`) berdampingan satu datasource dengan 6 tabel existing `shared_added_table.sql` (`hr_user`: 746 baris, `iam_user_application_access`: 53 baris, `position_group_mapping`: 411 baris, `position_group_mapping_history`: 411 baris tetap utuh), serta menyinkronkan skrip rollback `02_uam_uar_drop.sql`, ERD, dan API Spec.
+  - `[DONE] Keputusan Arsitektur Backend Embedded WSO2IS v7.3.1 (Pre-P2-02)`: Mengunci backend API `/api/uam-uar/v1/*` pada **Custom JAX-RS Webapp (`backend/uam-uar-api/` → `api#uam-uar#v1.war`)** di dalam Embedded Tomcat 9 (`wso2is-7.3.1-IAM`) memakai `CXFNonSpringJaxrsServlet`, `<Environments>CXF3,Carbon</Environments>`, global `AuthenticationValve`/`AuthorizationValve` + `[[resource.access_control]]`, dan plain JDBC via JNDI `jdbc/IAM_UAM_UAR_DB` → `shared_db` (tanpa standalone service terpisah); seluruh toolchain lokal terverifikasi (OpenJDK 21.0.11, Maven 3.9.15, WSO2IS 7.3.1 aktif di `:9443`).
+  - `[DONE] Skeleton Maven api#uam-uar#v1.war, Auth/JNDI Foundation & Domain 0 API (P2-02)`: Membangun modul Maven `backend/uam-uar-api/` (`27 KB` `.war`, zero Spring/ORM/Nexus, 6/6 JUnit 5 lulus) berisi `DataSourceProvider` (JNDI `jdbc/IAM_UAM_UAR_DB` fallback `jdbc/SHARED_DB`), `ActorContextResolver` (ekstraksi SCIM `userId` UUID nyata via `PrivilegedCarbonContext`), `ApiExceptionMapper`, `HealthResource` (`/health`), dan `VariablesResource` (`GET/POST/PUT /variables`); ter-deploy & terverifikasi live pada `wso2is-7.3.1-IAM` (`401` unauth, `200` memuat 9 opsi LoV Bahasa Inggris dari `shared_db`, `200` `/health` dengan `db: "UP"` & `userId` UUID `admin`, `400` validation error), serta memperbarui `deployment.toml` dengan `http_method = "GET,POST,PUT,PATCH,DELETE"` (CORS `OPTIONS` aman) dan `[tenant_context.rewrite] custom_webapps = ["/api/uam-uar/v1/"]`.
+  - `[DONE] SOP Backend .war & Living Deployed API Registry`: Menyusun [sop-backend-war-wso2is.md](../05-sop-and-registry/sop-backend-war-wso2is.md) dan [deployed-api-registry.md](../05-sop-and-registry/deployed-api-registry.md) berbasis codebase aktual `backend/uam-uar-api/` serta mengunci aturan *Definition of Done (DoD)* pembaruan Living Registry pada setiap task API (`P2-03`–`P2-06`).
+  - `[DONE] API Domain 1 Application PIC (P2-03)`: Mengimplementasikan `ApplicationPicResource`, `ApplicationPicService`, `ApplicationPicRepository` (transaksi atomik + `FOR UPDATE` optimistic locking `409` + validasi SoD Mutual Exclusion `422` + audit snapshot `pic_config_audit_logs`) & 6 unit test JUnit 5 (`12/12` lulus, `50 KB` WAR); *hot-deploy* tanpa restart ke `wso2is-7.3.1-IAM`, terverifikasi *live* 6/6 skenario (`200` default `v0`, `422` SoD, `200` create `v1`, `409` stale version, `200` update `v2`, `200` history `total: 2`), dan dicatat ke [deployed-api-registry.md](../05-sop-and-registry/deployed-api-registry.md).
 - **DO'S:**
   - Preserve `picStorageKey` structure (`wso2-console:application-pic-demo:v1:...`), `PICAssignment` schema, and validation parser (`readPICAssignment`) to prevent breaking user assignments stored in developer/staging browsers.
   - Retain `#tab=application-pic`, `data-tabid="application-pic"`, `data-componentid="application-pic"`, and Oxygen UI / Semantic UI component styling consistency even though the visible tab/header label is **"UAM UAR"**.
+  - **Living API Registry DoD (`P2-03`–`P2-06`):** Every newly built and deployed backend endpoint in `backend/uam-uar-api/` MUST be added to [deployed-api-registry.md](../05-sop-and-registry/deployed-api-registry.md) (summary table + detailed spec + `curl` verification) immediately upon deployment to `wso2is-7.3.1-IAM`.
 - **DON'TS:**
+  - Do not use `wso2` as a prefix or suffix in any database table column or index name (`application_id`, `role_id`, `user_id` — never `wso2_app_id`, `wso2_role_id`, `wso2_user_id`).
   - Do not modify core WSO2 authentication or routing modules outside of the designated extension points.
   - Do not hardcode user IDs without fallback handling for deleted/non-existent WSO2 users.
 - **Planning & Architecture Documentation (`iam-planning/`):**
@@ -277,3 +315,5 @@ Untuk memigrasikan persistensi dari `localStorage` ke PostgreSQL pada Fase 2 (be
   - Implementation Checklist: [planning-workflow.md](../03-planning/planning-workflow.md)
   - Existing Team DB Schema (DO NOT MODIFY): [shared_added_table.sql](../database/existing/shared_added_table.sql)
   - Proposed Governance DDL: [01_uam_uar_schema.sql](../database/proposed/01_uam_uar_schema.sql)
+  - Backend `.war` Developer SOP: [sop-backend-war-wso2is.md](../05-sop-and-registry/sop-backend-war-wso2is.md)
+  - Deployed Backend API Living Registry: [deployed-api-registry.md](../05-sop-and-registry/deployed-api-registry.md)
