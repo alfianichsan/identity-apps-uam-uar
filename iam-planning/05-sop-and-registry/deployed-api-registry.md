@@ -275,10 +275,27 @@
 ---
 
 ### 4.8. `GET /api/uam-uar/v1/uam/positions`
-- **Fungsi:** Mengembalikan daftar master unik `Position` dari tabel existing `public.hr_user` (`SELECT DISTINCT TRIM(position_short_name) ... ORDER BY position_short_name ASC`, 602 nilai unik di `shared_db`) dengan filter opsional `?search=` (case-insensitive) & `?limit=`.
-- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#listPositions`
+- **Fungsi:** Mengembalikan daftar master unik `Position` langsung dari tabel existing `public.hr_user` (`SELECT DISTINCT TRIM(position_short_name) AS position_short_name FROM public.hr_user WHERE position_short_name IS NOT NULL AND TRIM(position_short_name) <> '' ORDER BY position_short_name ASC`, **602 nilai unik** di `shared_db`). Menjadi sumber data live tunggal sumbu-Y matriks UAM pada `apps/console/src/pages/uam/` (`useUamPositions`, tanpa fallback dummy).
+- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#listPositions` → `UamRepository#findDistinctPositions`
+- **Header Wajib:** `Authorization: Bearer <WSO2IS_ACCESS_TOKEN>` (atau Basic Auth saat smoke-test CLI)
+- **Query Parameters:**
+  - `search` *(opsional, string)* — Filter `ILIKE` case-insensitive pada `TRIM(position_short_name)`.
+  - `limit` *(opsional, integer, maks `2000`)* — Batas jumlah baris yang dikembalikan.
+- **Response `200 OK` (Aktual Terverifikasi dari `shared_db`):**
+  ```json
+  {
+    "total": 3,
+    "items": [
+      { "id": "ACCOUNT EXECUTIVE", "positionShortName": "ACCOUNT EXECUTIVE" },
+      { "id": "ACCOUNT MGR", "positionShortName": "ACCOUNT MGR" },
+      { "id": "ACCOUNT MGR ENLA SALES", "positionShortName": "ACCOUNT MGR ENLA SALES" }
+    ]
+  }
+  ```
+- **CORS & Tenant Path:** Terverifikasi `OPTIONS` preflight `200 OK` untuk origin `https://localhost:9001` (`Access-Control-Allow-Credentials: true`), aktif pada `/api/uam-uar/v1/uam/positions` maupun `/t/carbon.super/api/uam-uar/v1/uam/positions`.
 - **Verifikasi `curl`:**
   ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/uam/positions?limit=3"
   curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/uam/positions?search=CASH"
   ```
 

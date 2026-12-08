@@ -11,7 +11,6 @@ import MenuItem from "@oxygen-ui/react/MenuItem";
 import Table from "@oxygen-ui/react/Table";
 import TableBody from "@oxygen-ui/react/TableBody";
 import TableCell from "@oxygen-ui/react/TableCell";
-import TableContainer from "@oxygen-ui/react/TableContainer";
 import TableHead from "@oxygen-ui/react/TableHead";
 import TableRow from "@oxygen-ui/react/TableRow";
 import TextField from "@oxygen-ui/react/TextField";
@@ -39,7 +38,14 @@ import { IdentifiableComponentInterface, RolesInterface } from "@wso2is/core/mod
 import { Hint } from "@wso2is/react-components";
 import React, { ChangeEvent, FunctionComponent, ReactElement, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { Role, computeSlaDueDate } from "../uam/model";
+import {
+    DEFAULT_ROWS_PER_PAGE,
+    Role,
+    clampPage,
+    computeSlaDueDate
+} from "../uam/model";
+import { CompactTableContainer } from "../uam/styles";
+import TablePaginationBar from "../uam/table-pagination-bar";
 import {
     AccessItemInterface,
     GeneralVariableLoVInterface,
@@ -78,8 +84,6 @@ interface ActorOptionInterface {
     step: number;
 }
 
-const PAGE_SIZE: number = 10;
-
 const statusColor = (status: ItemStatus): "default" | "warning" | "error" | "success" =>
     status === "Approved"
         ? "success"
@@ -100,7 +104,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     const [ search, setSearch ] = useState<string>("");
     const [ userSearch, setUserSearch ] = useState<string>("");
     const [ accountFilter, setAccountFilter ] = useState<string>("All");
+    const [ campaignPage, setCampaignPage ] = useState<number>(0);
+    const [ campaignRowsPerPage, setCampaignRowsPerPage ] = useState<number>(DEFAULT_ROWS_PER_PAGE);
     const [ page, setPage ] = useState<number>(0);
+    const [ itemRowsPerPage, setItemRowsPerPage ] = useState<number>(DEFAULT_ROWS_PER_PAGE);
     const [ selected, setSelected ] = useState<string[]>([]);
     const [ bulkFollowUpCode, setBulkFollowUpCode ] = useState<string>("");
     const [ turnBaseline, setTurnBaseline ] = useState<{ items: AccessItemInterface[]; key: string }>({
@@ -278,6 +285,24 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         return counts;
     }, [ request?.items ]);
 
+    const filteredCampaigns: ReviewRequestInterface[] = useMemo(
+        (): ReviewRequestInterface[] =>
+            appRequests.filter((entry: ReviewRequestInterface): boolean =>
+                `${entry.id} ${entry.name} ${entry.nde}`.toLowerCase().includes(search.toLowerCase())
+            ),
+        [ appRequests, search ]
+    );
+
+    const safeCampaignPage: number = clampPage(campaignPage, filteredCampaigns.length, campaignRowsPerPage);
+    const paginatedCampaigns: ReviewRequestInterface[] = useMemo(
+        (): ReviewRequestInterface[] =>
+            filteredCampaigns.slice(
+                safeCampaignPage * campaignRowsPerPage,
+                (safeCampaignPage + 1) * campaignRowsPerPage
+            ),
+        [ campaignRowsPerPage, filteredCampaigns, safeCampaignPage ]
+    );
+
     const filteredItems: AccessItemInterface[] = request?.items.filter((item: AccessItemInterface): boolean =>
         `${item.user} ${item.email} ${item.role} ${item.unit} ${item.nik}`
             .toLowerCase()
@@ -285,7 +310,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         (accountFilter === "All" || item.status === accountFilter)
     ) ?? [];
 
-    const visibleItems: AccessItemInterface[] = filteredItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    const safeItemPage: number = clampPage(page, filteredItems.length, itemRowsPerPage);
+    const visibleItems: AccessItemInterface[] = filteredItems.slice(
+        safeItemPage * itemRowsPerPage,
+        (safeItemPage + 1) * itemRowsPerPage
+    );
 
     const updateCampaign = (next: ReviewRequestInterface): void => {
         persistStore((current: UARStoreInterface): UARStoreInterface => ({
@@ -562,6 +591,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             setActorKey("DRAFTER:0");
                                             setRequestId("");
                                             setSearch("");
+                                            setCampaignPage(0);
+                                            setPage(0);
                                             setMessage("");
                                         } }
                                     >
@@ -640,9 +671,10 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         size="small"
                                         label="Cari campaign / NDE"
                                         value={ search }
-                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
-                                            setSearch(event.target.value)
-                                        }
+                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
+                                            setSearch(event.target.value);
+                                            setCampaignPage(0);
+                                        } }
                                     />
                                     <Box flexGrow={ 1 } />
                                     { activeActor.role === "DRAFTER_UAR" && (
@@ -651,7 +683,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         </Button>
                                     ) }
                                 </Row>
-                                <TableContainer>
+                                <CompactTableContainer>
                                     <Table aria-label="Daftar campaign UAR">
                                         <TableHead>
                                             <TableRow>
@@ -665,56 +697,77 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
-                                            { appRequests
-                                                .filter((entry: ReviewRequestInterface): boolean =>
-                                                    `${entry.id} ${entry.name} ${entry.nde}`
-                                                        .toLowerCase()
-                                                        .includes(search.toLowerCase())
+                                            { paginatedCampaigns.length === 0 && appRequests.length > 0 ? (
+                                                <TableRow>
+                                                    <TableCell colSpan={ 7 } align="center" sx={ { py: 3 } }>
+                                                        <Typography variant="body2" color="text.secondary">
+                                                            Tidak ada campaign yang cocok dengan pencarian &quot;
+                                                            { search.trim() }&quot;.
+                                                        </Typography>
+                                                    </TableCell>
+                                                </TableRow>
+                                            ) : (
+                                                paginatedCampaigns.map(
+                                                    (entry: ReviewRequestInterface): ReactElement => (
+                                                        <TableRow key={ entry.id }>
+                                                            <TableCell>
+                                                                <Typography fontWeight={ 600 }>
+                                                                    { entry.id }
+                                                                </Typography>
+                                                                <Typography variant="caption" color="text.secondary">
+                                                                    { entry.name }
+                                                                </Typography>
+                                                            </TableCell>
+                                                            <TableCell>{ entry.period } { entry.year }</TableCell>
+                                                            <TableCell>{ entry.slaDueDate }</TableCell>
+                                                            <TableCell>{ entry.nde || "—" }</TableCell>
+                                                            <TableCell>{ entry.items.length }</TableCell>
+                                                            <TableCell>
+                                                                <Chip
+                                                                    size="small"
+                                                                    color={ statusColor(requestStatus(entry)) }
+                                                                    label={ requestStatus(entry) }
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Button
+                                                                    size="small"
+                                                                    onClick={ (): void => {
+                                                                        setRequestId(entry.id);
+                                                                        setSelected([]);
+                                                                        setBulkFollowUpCode("");
+                                                                        setTurnBaseline({ items: [], key: "" });
+                                                                        setPage(0);
+                                                                        setUserSearch("");
+                                                                        setAccountFilter("All");
+                                                                    } }
+                                                                >
+                                                                    Lihat detail
+                                                                </Button>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    )
                                                 )
-                                                .map((entry: ReviewRequestInterface): ReactElement => (
-                                                    <TableRow key={ entry.id }>
-                                                        <TableCell>
-                                                            <Typography fontWeight={ 600 }>{ entry.id }</Typography>
-                                                            <Typography variant="caption" color="text.secondary">
-                                                                { entry.name }
-                                                            </Typography>
-                                                        </TableCell>
-                                                        <TableCell>{ entry.period } { entry.year }</TableCell>
-                                                        <TableCell>{ entry.slaDueDate }</TableCell>
-                                                        <TableCell>{ entry.nde || "—" }</TableCell>
-                                                        <TableCell>{ entry.items.length }</TableCell>
-                                                        <TableCell>
-                                                            <Chip
-                                                                size="small"
-                                                                color={ statusColor(requestStatus(entry)) }
-                                                                label={ requestStatus(entry) }
-                                                            />
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Button
-                                                                size="small"
-                                                                onClick={ (): void => {
-                                                                    setRequestId(entry.id);
-                                                                    setSelected([]);
-                                                                    setBulkFollowUpCode("");
-                                                                    setTurnBaseline({ items: [], key: "" });
-                                                                    setPage(0);
-                                                                    setUserSearch("");
-                                                                    setAccountFilter("All");
-                                                                } }
-                                                            >
-                                                                Lihat detail
-                                                            </Button>
-                                                        </TableCell>
-                                                    </TableRow>
-                                                )) }
+                                            ) }
                                         </TableBody>
                                     </Table>
-                                </TableContainer>
-                                { !appRequests.length && (
+                                </CompactTableContainer>
+                                { !appRequests.length ? (
                                     <Typography sx={ { mt: 2 } } color="text.secondary">
                                         Belum ada campaign UAR. Klik &quot;Buat Campaign UAR&quot; untuk memulai review.
                                     </Typography>
+                                ) : (
+                                    <TablePaginationBar
+                                        count={ filteredCampaigns.length }
+                                        page={ safeCampaignPage }
+                                        rowsPerPage={ campaignRowsPerPage }
+                                        data-componentid="uar-campaigns-pagination"
+                                        onPageChange={ setCampaignPage }
+                                        onRowsPerPageChange={ (nextRows: number): void => {
+                                            setCampaignRowsPerPage(nextRows);
+                                            setCampaignPage(0);
+                                        } }
+                                    />
                                 ) }
                             </Panel>
                         </>
@@ -903,7 +956,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         ) }
                                     </TextField>
                                 </Row>
-                                <TableContainer>
+                                <CompactTableContainer>
                                     <Table sx={ { minWidth: 1440 } } aria-label="Item review UAR">
                                         <TableHead>
                                             <TableRow>
@@ -1188,28 +1241,23 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             }) }
                                         </TableBody>
                                     </Table>
-                                </TableContainer>
+                                </CompactTableContainer>
                                 { !request.items.length && (
                                     <Typography sx={ { py: 2 } } color="text.secondary">
                                         Klik &quot;Populate Baseline dari UAM&quot; untuk memuat daftar akses aplikasi.
                                     </Typography>
                                 ) }
-                                <Row sx={ { mt: 2 } }>
-                                    <Typography variant="body2">
-                                        { filteredItems.length } baris User × Role · Halaman { page + 1 } /{ " " }
-                                        { Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE)) }
-                                    </Typography>
-                                    <Box flexGrow={ 1 } />
-                                    <Button disabled={ page === 0 } onClick={ (): void => setPage(page - 1) }>
-                                        Sebelumnya
-                                    </Button>
-                                    <Button
-                                        disabled={ (page + 1) * PAGE_SIZE >= filteredItems.length }
-                                        onClick={ (): void => setPage(page + 1) }
-                                    >
-                                        Berikutnya
-                                    </Button>
-                                </Row>
+                                <TablePaginationBar
+                                    count={ filteredItems.length }
+                                    page={ safeItemPage }
+                                    rowsPerPage={ itemRowsPerPage }
+                                    data-componentid="uar-items-pagination"
+                                    onPageChange={ setPage }
+                                    onRowsPerPageChange={ (nextRows: number): void => {
+                                        setItemRowsPerPage(nextRows);
+                                        setPage(0);
+                                    } }
+                                />
                             </Panel>
 
                             <Panel>

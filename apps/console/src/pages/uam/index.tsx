@@ -7,10 +7,10 @@ import MenuItem from "@oxygen-ui/react/MenuItem";
 import Table from "@oxygen-ui/react/Table";
 import TableBody from "@oxygen-ui/react/TableBody";
 import TableCell from "@oxygen-ui/react/TableCell";
-import TableContainer from "@oxygen-ui/react/TableContainer";
 import TableHead from "@oxygen-ui/react/TableHead";
 import TableRow from "@oxygen-ui/react/TableRow";
 import TextField from "@oxygen-ui/react/TextField";
+import Tooltip from "@oxygen-ui/react/Tooltip";
 import Typography from "@oxygen-ui/react/Typography";
 import { useApplicationList } from "@wso2is/admin.applications.v1/api/application";
 import { useGetApplication } from "@wso2is/admin.applications.v1/api/use-get-application";
@@ -33,10 +33,19 @@ import { RoleAudienceTypes } from "@wso2is/admin.roles.v2/constants/role-constan
 import { BasicRoleInterface } from "@wso2is/admin.roles.v2/models/roles";
 import { RolesInterface } from "@wso2is/core/models";
 import { Hint } from "@wso2is/react-components";
-import React, { ChangeEvent, FunctionComponent, ReactElement, useEffect, useMemo, useState } from "react";
+import React, {
+    ChangeEvent,
+    FunctionComponent,
+    ReactElement,
+    useDeferredValue,
+    useEffect,
+    useMemo,
+    useState
+} from "react";
 import { useSelector } from "react-redux";
 import {
     ApprovalEvent,
+    DEFAULT_ROWS_PER_PAGE,
     MatrixChangeItemInterface,
     MatrixDiffStatus,
     MatrixMapping,
@@ -48,27 +57,35 @@ import {
     applyMatrixRevision,
     applyUAMAction,
     canEditRequestMatrix,
+    clampPage,
     computeMatrixChanges,
     computeSlaDueDate,
     ensureAppBaseline,
     filterPositionsBySearch,
     getCellDiff,
     getPositionDisplayName,
+    mapApiPositions,
+    mergePositions,
     readUAMStore,
+    truncatePositionLabel,
     uamRequestCsv,
+    useUamPositions,
     writeUAMStore
 } from "./model";
 import {
     Cards,
+    CompactTableContainer,
     Content,
     MatrixContainer,
     Panel,
+    PositionValueText,
     RoleMatrixCell,
     RoleMatrixHeadCell,
     Row,
     StickyPositionBodyCell,
     StickyPositionHeadCell
 } from "./styles";
+import TablePaginationBar from "./table-pagination-bar";
 
 interface ConfiguredUAMAppInterface {
     id: string;
@@ -106,6 +123,11 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     const [draftMatrix, setDraftMatrix] = useState<MatrixMapping>({});
     const [editingMatrix, setEditingMatrix] = useState<MatrixMapping | null>(null);
     const [positionSearch, setPositionSearch] = useState<string>("");
+    const deferredPositionSearch: string = useDeferredValue(positionSearch);
+    const [historyPage, setHistoryPage] = useState<number>(0);
+    const [historyRowsPerPage, setHistoryRowsPerPage] = useState<number>(DEFAULT_ROWS_PER_PAGE);
+    const [matrixPage, setMatrixPage] = useState<number>(0);
+    const [matrixRowsPerPage, setMatrixRowsPerPage] = useState<number>(DEFAULT_ROWS_PER_PAGE);
     const [remarks, setRemarks] = useState<string>("");
     const [notice, setNotice] = useState<string>("");
 
@@ -195,6 +217,21 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         (entry: ConfiguredUAMAppInterface): boolean => entry.id === appId
     );
 
+    const {
+        data: positionsResponse,
+        error: positionsError,
+        isLoading: isPositionsLoading,
+        mutate: mutatePositions
+    } = useUamPositions(Boolean(selectedApp));
+
+    const livePositions: Position[] = useMemo(
+        (): Position[] => (positionsError ? [] : mapApiPositions(positionsResponse?.items)),
+        [ positionsError, positionsResponse ]
+    );
+
+    const rolesReady: boolean = !isRolesLoading && !rolesError;
+    const positionsReady: boolean = !isPositionsLoading && !positionsError;
+
     const persistStore = (updater: (current: UAMStoreInterface) => UAMStoreInterface): void => {
         setStore(
             (current: UAMStoreInterface): UAMStoreInterface => {
@@ -208,12 +245,17 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     };
 
     useEffect((): void => {
-        if (!selectedApp || isRolesLoading || Boolean(rolesError)) {
+        if (!selectedApp || (!rolesReady && !positionsReady)) {
             return;
         }
         persistStore(
             (current: UAMStoreInterface): UAMStoreInterface => {
-                const synced: UAMAppBaselineInterface = ensureAppBaseline(current, selectedApp.id, liveRoles);
+                const synced: UAMAppBaselineInterface = ensureAppBaseline(
+                    current,
+                    selectedApp.id,
+                    rolesReady ? liveRoles : undefined,
+                    positionsReady ? livePositions : undefined
+                );
 
                 if (current.baselines[selectedApp.id] === synced) {
                     return current;
@@ -225,7 +267,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                 };
             }
         );
-    }, [isRolesLoading, liveRoles, rolesError, selectedApp?.id]);
+    }, [ livePositions, liveRoles, positionsReady, rolesReady, selectedApp?.id ]);
 
     const actorOptions: ActorOptionInterface[] = useMemo((): ActorOptionInterface[] => {
         if (!selectedApp) {
@@ -255,7 +297,12 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         actorOptions.find((option: ActorOptionInterface): boolean => option.key === actorKey) ?? actorOptions[0];
 
     const baseline: UAMAppBaselineInterface | undefined = selectedApp
-        ? ensureAppBaseline(store, selectedApp.id, isRolesLoading || Boolean(rolesError) ? undefined : liveRoles)
+        ? ensureAppBaseline(
+              store,
+              selectedApp.id,
+              rolesReady ? liveRoles : undefined,
+              positionsReady ? livePositions : undefined
+          )
         : undefined;
 
     const appRequests: UAMRequest[] = useMemo(
@@ -263,8 +310,23 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         [appId, store.requests]
     );
 
+    const safeHistoryPage: number = clampPage(historyPage, appRequests.length, historyRowsPerPage);
+    const paginatedHistoryRequests: UAMRequest[] = useMemo(
+        (): UAMRequest[] =>
+            appRequests.slice(
+                safeHistoryPage * historyRowsPerPage,
+                (safeHistoryPage + 1) * historyRowsPerPage
+            ),
+        [ appRequests, historyRowsPerPage, safeHistoryPage ]
+    );
+
     const activeRequest: UAMRequest | undefined = appRequests.find(
         (entry: UAMRequest): boolean => entry.id === requestId
+    );
+
+    const activeRequestPositions: Position[] = useMemo(
+        (): Position[] => (activeRequest ? mergePositions(livePositions, activeRequest.positions) : []),
+        [ activeRequest, livePositions ]
     );
 
     const canEditActiveRequest: boolean = canEditRequestMatrix(activeRequest, activeActor);
@@ -287,8 +349,13 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             return [];
         }
 
-        return computeMatrixChanges(activeRequest.positions, activeRequest.roles, activeRequest.matrix, editingMatrix);
-    }, [activeRequest, canEditActiveRequest, editingMatrix]);
+        return computeMatrixChanges(
+            activeRequestPositions,
+            activeRequest.roles,
+            activeRequest.matrix,
+            editingMatrix
+        );
+    }, [activeRequest, activeRequestPositions, canEditActiveRequest, editingMatrix]);
 
     const activePeriod: ActivePeriodInfoInterface | null = selectedApp
         ? getActivePeriodInfo(selectedApp.pic.uamPeriodType)
@@ -305,8 +372,17 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             )
     );
 
+    const canCreateUamRequest: boolean = Boolean(
+        selectedApp
+        && baseline
+        && rolesReady
+        && liveRoles.length > 0
+        && positionsReady
+        && livePositions.length > 0
+    );
+
     const openCreateMatrix = (): void => {
-        if (!selectedApp || !baseline || isRolesLoading || liveRoles.length === 0) {
+        if (!canCreateUamRequest || !selectedApp || !baseline) {
             return;
         }
         const periodTag: string = activePeriod ? ` — ${activePeriod.label}` : "";
@@ -314,6 +390,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         setRequestName(`Review Matriks ${selectedApp.name}${periodTag}`);
         setDraftMatrix(JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping);
         setPositionSearch("");
+        setMatrixPage(0);
         setCreatingMatrix(true);
         setRequestId("");
         setNotice("");
@@ -356,7 +433,8 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             actorName: activeActor.label,
             actorRole: activeActor.role,
             actorStep: activeActor.step,
-            nextMatrix: editingMatrix
+            nextMatrix: editingMatrix,
+            positions: activeRequestPositions
         });
 
         if (revised === activeRequest) {
@@ -376,7 +454,13 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     };
 
     const saveMatrixRequest = (submitNow: boolean): void => {
-        if (!selectedApp || !baseline || activeActor.role !== "DRAFTER_UAM" || !requestName.trim()) {
+        if (
+            !selectedApp
+            || !baseline
+            || activeActor.role !== "DRAFTER_UAM"
+            || !requestName.trim()
+            || livePositions.length === 0
+        ) {
             return;
         }
         const now: string = new Date().toISOString();
@@ -387,7 +471,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         const baselineSnapshot: MatrixMapping = JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping;
         const proposedSnapshot: MatrixMapping = JSON.parse(JSON.stringify(draftMatrix)) as MatrixMapping;
         const changes: MatrixChangeItemInterface[] = computeMatrixChanges(
-            baseline.positions,
+            livePositions,
             liveRoles,
             baselineSnapshot,
             proposedSnapshot
@@ -412,7 +496,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
             id,
             matrix: proposedSnapshot,
             name: requestName.trim(),
-            positions: baseline.positions,
+            positions: livePositions,
             requestType: changes.length > 0 ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
             returnCount: 0,
             reviewPeriod: period,
@@ -446,7 +530,8 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                       actorName: activeActor.label,
                       actorRole: activeActor.role,
                       actorStep: activeActor.step,
-                      nextMatrix: editingMatrix
+                      nextMatrix: editingMatrix,
+                      positions: activeRequestPositions
                   })
                 : activeRequest;
         const updated: UAMRequest = applyUAMAction(workingRequest, {
@@ -525,11 +610,16 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         baselineMatrix?: MatrixMapping,
         onToggle?: (positionId: string, roleId: string) => void
     ): ReactElement => {
-        const visiblePositions: Position[] = filterPositionsBySearch(positions, positionSearch);
+        const filteredPositions: Position[] = filterPositionsBySearch(positions, deferredPositionSearch);
+        const safeMatrixPage: number = clampPage(matrixPage, filteredPositions.length, matrixRowsPerPage);
+        const paginatedPositions: Position[] = filteredPositions.slice(
+            safeMatrixPage * matrixRowsPerPage,
+            (safeMatrixPage + 1) * matrixRowsPerPage
+        );
 
         return (
             <Box sx={{ maxWidth: "100%", minWidth: 0, width: "100%" }}>
-                <Box sx={{ maxWidth: 360, mb: 2 }}>
+                <Box sx={{ maxWidth: 360, mb: 2, width: "100%" }}>
                     <TextField
                         fullWidth
                         size="small"
@@ -537,9 +627,10 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                         inputProps={{ "aria-label": "Cari position" }}
                         data-componentid="uam-matrix-position-search"
                         value={positionSearch}
-                        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                            setPositionSearch(event.target.value)
-                        }
+                        onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+                            setPositionSearch(event.target.value);
+                            setMatrixPage(0);
+                        }}
                     />
                 </Box>
                 <MatrixContainer data-componentid="uam-matrix-scroll-container">
@@ -560,26 +651,30 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                             </TableRow>
                         </TableHead>
                         <TableBody>
-                            {visiblePositions.length === 0 ? (
+                            {paginatedPositions.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={roles.length + 1} align="center" sx={{ py: 4 }}>
                                         <Typography variant="body2" color="text.secondary">
-                                            Tidak ada position yang cocok dengan pencarian &quot;{positionSearch.trim()}
-                                            &quot;.
+                                            {positions.length === 0
+                                                ? "Belum ada data position pada tabel hr_user."
+                                                : `Tidak ada position yang cocok dengan pencarian "${positionSearch.trim()}".`}
                                         </Typography>
                                     </TableCell>
                                 </TableRow>
                             ) : (
-                                visiblePositions.map(
+                                paginatedPositions.map(
                                     (position: Position): ReactElement => {
                                         const positionLabel: string = getPositionDisplayName(position);
+                                        const displayLabel: string = truncatePositionLabel(positionLabel);
 
                                         return (
                                             <TableRow key={position.id}>
                                                 <StickyPositionBodyCell component="th" scope="row">
-                                                    <Typography fontWeight={600} noWrap>
-                                                        {positionLabel}
-                                                    </Typography>
+                                                    <Tooltip title={positionLabel} arrow placement="top-start">
+                                                        <PositionValueText component="span">
+                                                            {displayLabel}
+                                                        </PositionValueText>
+                                                    </Tooltip>
                                                 </StickyPositionBodyCell>
                                                 {roles.map(
                                                     (role: Role): ReactElement => {
@@ -656,6 +751,17 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                         </TableBody>
                     </Table>
                 </MatrixContainer>
+                <TablePaginationBar
+                    count={filteredPositions.length}
+                    page={safeMatrixPage}
+                    rowsPerPage={matrixRowsPerPage}
+                    data-componentid="uam-matrix-pagination"
+                    onPageChange={setMatrixPage}
+                    onRowsPerPageChange={(nextRows: number): void => {
+                        setMatrixRowsPerPage(nextRows);
+                        setMatrixPage(0);
+                    }}
+                />
             </Box>
         );
     };
@@ -735,6 +841,9 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                                 setActorKey("DRAFTER:0");
                                                 setRequestId("");
                                                 setCreatingMatrix(false);
+                                                setPositionSearch("");
+                                                setHistoryPage(0);
+                                                setMatrixPage(0);
                                                 setNotice("");
                                             }}
                                         >
@@ -780,8 +889,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 activeActor.role === "DRAFTER_UAM" &&
                                 !creatingMatrix &&
                                 !activeRequest &&
-                                !isRolesLoading &&
-                                liveRoles.length > 0 ? (
+                                canCreateUamRequest ? (
                                     <Button color="inherit" size="small" onClick={openCreateMatrix}>
                                         Buat Request {activePeriod.periodKey}
                                     </Button>
@@ -813,7 +921,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 {activeActor.role === "DRAFTER_UAM" && (
                                     <Button
                                         variant="contained"
-                                        disabled={isRolesLoading || liveRoles.length === 0}
+                                        disabled={!canCreateUamRequest}
                                         onClick={openCreateMatrix}
                                     >
                                         Buat Request UAM
@@ -842,77 +950,133 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 </Alert>
                             )}
 
+                            {isPositionsLoading && (
+                                <Typography
+                                    color="text.secondary"
+                                    sx={{ mb: 2 }}
+                                    data-componentid="uam-positions-loading"
+                                >
+                                    Memuat daftar position dari hr_user...
+                                </Typography>
+                            )}
+
+                            {Boolean(positionsError) && (
+                                <Alert
+                                    severity="error"
+                                    sx={{ mb: 2 }}
+                                    data-componentid="uam-positions-error"
+                                    action={
+                                        <Button
+                                            color="inherit"
+                                            size="small"
+                                            onClick={(): void => {
+                                                void mutatePositions();
+                                            }}
+                                        >
+                                            Coba Lagi
+                                        </Button>
+                                    }
+                                >
+                                    Gagal memuat daftar position dari backend API (<code>/api/uam-uar/v1/uam/positions</code>
+                                    ). Pastikan server WSO2IS &amp; database PostgreSQL aktif.
+                                </Alert>
+                            )}
+
+                            {positionsReady && livePositions.length === 0 && (
+                                <Alert severity="info" sx={{ mb: 2 }} data-componentid="uam-empty-positions-alert">
+                                    Belum ada data <code>position_short_name</code> pada tabel <code>hr_user</code>.
+                                    Pastikan data master HR sudah terisi sebelum membuat request UAM.
+                                </Alert>
+                            )}
+
                             {appRequests.length === 0 ? (
                                 <Typography color="text.secondary">
                                     Belum ada riwayat pengajuan UAM untuk aplikasi ini.
                                 </Typography>
                             ) : (
-                                <TableContainer>
-                                    <Table aria-label="Riwayat pengajuan UAM">
-                                        <TableHead>
-                                            <TableRow>
-                                                <TableCell>Request</TableCell>
-                                                <TableCell>Periode</TableCell>
-                                                <TableCell>SLA Pelaporan</TableCell>
-                                                <TableCell>Tahap Approval</TableCell>
-                                                <TableCell>Status</TableCell>
-                                                <TableCell>Aksi</TableCell>
-                                            </TableRow>
-                                        </TableHead>
-                                        <TableBody>
-                                            {appRequests.map(
-                                                (entry: UAMRequest): ReactElement => (
-                                                    <TableRow key={entry.id}>
-                                                        <TableCell>
-                                                            <Typography fontWeight={600}>{entry.id}</Typography>
-                                                            <Typography variant="caption" color="text.secondary">
-                                                                {entry.name}
-                                                            </Typography>
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            {entry.reviewPeriod} {entry.reviewYear}
-                                                        </TableCell>
-                                                        <TableCell>{entry.slaDueDate}</TableCell>
-                                                        <TableCell>
-                                                            {entry.status === "Approved"
-                                                                ? "Final Approved"
-                                                                : entry.currentStepOrder === 0
-                                                                ? "Drafter UAM"
-                                                                : `AO ${entry.currentStepOrder} / ${entry.totalSteps}`}
-                                                            {entry.returnedFromStep !== undefined && (
-                                                                <Typography
-                                                                    variant="caption"
-                                                                    color="error"
-                                                                    display="block"
-                                                                >
-                                                                    Return: AO {entry.returnedFromStep} →{" "}
-                                                                    {entry.returnedToStep === 0
-                                                                        ? "Drafter UAM"
-                                                                        : `AO ${entry.returnedToStep}`}
+                                <>
+                                    <CompactTableContainer>
+                                        <Table aria-label="Riwayat pengajuan UAM">
+                                            <TableHead>
+                                                <TableRow>
+                                                    <TableCell>Request</TableCell>
+                                                    <TableCell>Periode</TableCell>
+                                                    <TableCell>SLA Pelaporan</TableCell>
+                                                    <TableCell>Tahap Approval</TableCell>
+                                                    <TableCell>Status</TableCell>
+                                                    <TableCell>Aksi</TableCell>
+                                                </TableRow>
+                                            </TableHead>
+                                            <TableBody>
+                                                {paginatedHistoryRequests.map(
+                                                    (entry: UAMRequest): ReactElement => (
+                                                        <TableRow key={entry.id}>
+                                                            <TableCell>
+                                                                <Typography fontWeight={600}>{entry.id}</Typography>
+                                                                <Typography variant="caption" color="text.secondary">
+                                                                    {entry.name}
                                                                 </Typography>
-                                                            )}
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Chip
-                                                                size="small"
-                                                                color={statusChipColor(entry.status)}
-                                                                label={entry.status}
-                                                            />
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Button
-                                                                size="small"
-                                                                onClick={(): void => setRequestId(entry.id)}
-                                                            >
-                                                                Lihat detail
-                                                            </Button>
-                                                        </TableCell>
-                                                    </TableRow>
-                                                )
-                                            )}
-                                        </TableBody>
-                                    </Table>
-                                </TableContainer>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                {entry.reviewPeriod} {entry.reviewYear}
+                                                            </TableCell>
+                                                            <TableCell>{entry.slaDueDate}</TableCell>
+                                                            <TableCell>
+                                                                {entry.status === "Approved"
+                                                                    ? "Final Approved"
+                                                                    : entry.currentStepOrder === 0
+                                                                    ? "Drafter UAM"
+                                                                    : `AO ${entry.currentStepOrder} / ${entry.totalSteps}`}
+                                                                {entry.returnedFromStep !== undefined && (
+                                                                    <Typography
+                                                                        variant="caption"
+                                                                        color="error"
+                                                                        display="block"
+                                                                    >
+                                                                        Return: AO {entry.returnedFromStep} →{" "}
+                                                                        {entry.returnedToStep === 0
+                                                                            ? "Drafter UAM"
+                                                                            : `AO ${entry.returnedToStep}`}
+                                                                    </Typography>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Chip
+                                                                    size="small"
+                                                                    color={statusChipColor(entry.status)}
+                                                                    label={entry.status}
+                                                                />
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Button
+                                                                    size="small"
+                                                                    onClick={(): void => {
+                                                                        setRequestId(entry.id);
+                                                                        setPositionSearch("");
+                                                                        setMatrixPage(0);
+                                                                    }}
+                                                                >
+                                                                    Lihat detail
+                                                                </Button>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    )
+                                                )}
+                                            </TableBody>
+                                        </Table>
+                                    </CompactTableContainer>
+                                    <TablePaginationBar
+                                        count={appRequests.length}
+                                        page={safeHistoryPage}
+                                        rowsPerPage={historyRowsPerPage}
+                                        data-componentid="uam-history-pagination"
+                                        onPageChange={setHistoryPage}
+                                        onRowsPerPageChange={(nextRows: number): void => {
+                                            setHistoryRowsPerPage(nextRows);
+                                            setHistoryPage(0);
+                                        }}
+                                    />
+                                </>
                             )}
                         </Panel>
                     )}
@@ -935,26 +1099,55 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 />
                             </Box>
                             <Box sx={{ my: 2.5 }}>
-                                {renderMatrixTable(
-                                    liveRoles,
-                                    baseline.positions,
-                                    draftMatrix,
-                                    true,
-                                    baseline.matrix,
-                                    toggleDraftMatrixCell
+                                {isPositionsLoading ? (
+                                    <Typography color="text.secondary" data-componentid="uam-create-positions-loading">
+                                        Memuat daftar position dari hr_user...
+                                    </Typography>
+                                ) : positionsError ? (
+                                    <Alert
+                                        severity="error"
+                                        data-componentid="uam-create-positions-error"
+                                        action={
+                                            <Button
+                                                color="inherit"
+                                                size="small"
+                                                onClick={(): void => {
+                                                    void mutatePositions();
+                                                }}
+                                            >
+                                                Coba Lagi
+                                            </Button>
+                                        }
+                                    >
+                                        Gagal memuat daftar position dari <code>hr_user</code>.
+                                    </Alert>
+                                ) : livePositions.length === 0 ? (
+                                    <Alert severity="info" data-componentid="uam-create-positions-empty">
+                                        Belum ada data <code>position_short_name</code> pada tabel{" "}
+                                        <code>hr_user</code>.
+                                    </Alert>
+                                ) : (
+                                    renderMatrixTable(
+                                        liveRoles,
+                                        livePositions,
+                                        draftMatrix,
+                                        true,
+                                        baseline.matrix,
+                                        toggleDraftMatrixCell
+                                    )
                                 )}
                             </Box>
                             <Row>
                                 <Button
                                     variant="outlined"
-                                    disabled={!requestName.trim()}
+                                    disabled={!requestName.trim() || isPositionsLoading || livePositions.length === 0}
                                     onClick={(): void => saveMatrixRequest(false)}
                                 >
                                     Simpan Draft
                                 </Button>
                                 <Button
                                     variant="contained"
-                                    disabled={!requestName.trim()}
+                                    disabled={!requestName.trim() || isPositionsLoading || livePositions.length === 0}
                                     onClick={(): void => saveMatrixRequest(true)}
                                 >
                                     Submit ke AO 1
@@ -985,7 +1178,12 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                                 : `Di AO ${activeRequest.currentStepOrder}/${activeRequest.totalSteps}`
                                         })`}
                                     />
-                                    <Button variant="outlined" onClick={(): void => downloadCsv(activeRequest)}>
+                                    <Button
+                                        variant="outlined"
+                                        onClick={(): void =>
+                                            downloadCsv({ ...activeRequest, positions: activeRequestPositions })
+                                        }
+                                    >
                                         Download CSV
                                     </Button>
                                 </Row>
@@ -1006,9 +1204,39 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 <Typography variant="h5" sx={{ mb: 2 }}>
                                     Matriks Position × Role
                                 </Typography>
+                                {isPositionsLoading && (
+                                    <Typography
+                                        color="text.secondary"
+                                        sx={{ mb: 2 }}
+                                        data-componentid="uam-detail-positions-loading"
+                                    >
+                                        Memuat daftar position terbaru dari hr_user...
+                                    </Typography>
+                                )}
+                                {Boolean(positionsError) && (
+                                    <Alert
+                                        severity="warning"
+                                        sx={{ mb: 2 }}
+                                        data-componentid="uam-detail-positions-error"
+                                        action={
+                                            <Button
+                                                color="inherit"
+                                                size="small"
+                                                onClick={(): void => {
+                                                    void mutatePositions();
+                                                }}
+                                            >
+                                                Coba Lagi
+                                            </Button>
+                                        }
+                                    >
+                                        Gagal memuat master position terbaru dari <code>hr_user</code>; menampilkan
+                                        snapshot yang tersimpan pada request ini.
+                                    </Alert>
+                                )}
                                 {renderMatrixTable(
                                     activeRequest.roles,
-                                    activeRequest.positions,
+                                    activeRequestPositions,
                                     displayedRequestMatrix,
                                     canEditActiveRequest,
                                     activeRequest.baselineMatrix,
@@ -1108,7 +1336,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                 <Typography variant="h5" gutterBottom>
                                     Riwayat Approval
                                 </Typography>
-                                <TableContainer>
+                                <CompactTableContainer>
                                     <Table aria-label="Riwayat approval UAM">
                                         <TableHead>
                                             <TableRow>
@@ -1135,7 +1363,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
                                             )}
                                         </TableBody>
                                     </Table>
-                                </TableContainer>
+                                </CompactTableContainer>
                             </Panel>
                         </>
                     )}
