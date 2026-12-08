@@ -46,8 +46,13 @@ import {
     HistoryInterface,
     ItemStatus,
     ReviewRequestInterface,
+    UARItemRevisionDiffInterface,
     UARStoreInterface,
+    appendUARRevisionLog,
     applyUARAction,
+    canEditUARItem,
+    canEditUARRequest,
+    diffUARItems,
     getFollowUpActionSpec,
     getUarFollowUpActionLoV,
     populateItemsFromUAM,
@@ -97,6 +102,11 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
     const [ accountFilter, setAccountFilter ] = useState<string>("All");
     const [ page, setPage ] = useState<number>(0);
     const [ selected, setSelected ] = useState<string[]>([]);
+    const [ bulkFollowUpCode, setBulkFollowUpCode ] = useState<string>("");
+    const [ turnBaseline, setTurnBaseline ] = useState<{ items: AccessItemInterface[]; key: string }>({
+        items: [],
+        key: ""
+    });
     const [ actionModal, setActionModal ] = useState<"" | "SUBMIT" | "APPROVE" | "RETURN">("");
     const [ remarks, setRemarks ] = useState<string>("");
     const [ message, setMessage ] = useState<string>("");
@@ -236,11 +246,21 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         )
     );
 
+    const currentTurnKey: string = request ? `${request.id}:${activeActor.key}` : "";
+    const effectiveBaselineItems: AccessItemInterface[] =
+        turnBaseline.key === currentTurnKey ? turnBaseline.items : (request?.items ?? []);
+
+    const canEditCampaign: boolean = canEditUARRequest(request, activeActor);
+
     const eligible: AccessItemInterface[] = request?.items.filter((item: AccessItemInterface): boolean =>
-        activeActor.role === "DRAFTER_UAR"
-            ? item.currentBpoStep === 0 && (item.status === "Draft" || item.status === "Returned")
-            : item.currentBpoStep === activeActor.step && (item.status === "Pending" || item.status === "Returned")
+        canEditUARItem(item, activeActor)
     ) ?? [];
+
+    const pendingRevisionDiff: UARItemRevisionDiffInterface | null = useMemo(
+        (): UARItemRevisionDiffInterface | null =>
+            request ? diffUARItems(effectiveBaselineItems, request.items, activeActor) : null,
+        [ activeActor, effectiveBaselineItems, request ]
+    );
 
     const editableMetadata: boolean = Boolean(
         activeActor.role === "DRAFTER_UAR" &&
@@ -311,16 +331,86 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         setMessage(`Campaign ${id} dibuat. Klik "Populate Baseline dari UAM" untuk memuat daftar akses.`);
     };
 
+    const captureTurnBaseline = (): void => {
+        if (!request || turnBaseline.key === currentTurnKey) {
+            return;
+        }
+        setTurnBaseline({
+            items: request.items.map((item: AccessItemInterface): AccessItemInterface => ({ ...item })),
+            key: currentTurnKey
+        });
+    };
+
     const patchItem = (id: string, patch: Partial<AccessItemInterface>): void => {
         if (!request) {
             return;
         }
+        const target: AccessItemInterface | undefined = request.items.find(
+            (item: AccessItemInterface): boolean => item.id === id
+        );
+
+        if (!canEditUARItem(target, activeActor)) {
+            return;
+        }
+        captureTurnBaseline();
         updateCampaign({
             ...request,
             items: request.items.map((item: AccessItemInterface): AccessItemInterface =>
                 item.id === id ? { ...item, ...patch } : item
             )
         });
+    };
+
+    const applyBulkFollowUp = (): void => {
+        if (!request || !canEditCampaign || !selected.length || !bulkFollowUpCode) {
+            return;
+        }
+        const nextSpec: GeneralVariableLoVInterface | undefined = getFollowUpActionSpec(bulkFollowUpCode);
+
+        if (!nextSpec) {
+            return;
+        }
+        const selectedSet: Set<string> = new Set(selected);
+        let updatedCount: number = 0;
+
+        captureTurnBaseline();
+        const nextItems: AccessItemInterface[] = request.items.map(
+            (item: AccessItemInterface): AccessItemInterface => {
+                if (!selectedSet.has(item.id) || !canEditUARItem(item, activeActor)) {
+                    return item;
+                }
+                updatedCount += 1;
+
+                return {
+                    ...item,
+                    actionType: nextSpec.extraConfig.directAppUserRemoval ? "DEACTIVATE_APP_USER" : "CERTIFY",
+                    followUpActionCode: nextSpec.variableCode,
+                    recommendation: nextSpec.variableLabel
+                };
+            }
+        );
+
+        if (updatedCount === 0) {
+            return;
+        }
+        updateCampaign({ ...request, items: nextItems });
+        setBulkFollowUpCode("");
+        setMessage(`${updatedCount} item diperbarui ke "${nextSpec.variableLabel}".`);
+    };
+
+    const saveRevisions = (): void => {
+        if (!request || !canEditCampaign || !pendingRevisionDiff) {
+            return;
+        }
+        const withRevision: ReviewRequestInterface = appendUARRevisionLog(request, effectiveBaselineItems, {
+            actorName: activeActor.label,
+            actorRole: activeActor.role,
+            actorStep: activeActor.step
+        });
+
+        updateCampaign(withRevision);
+        setTurnBaseline({ items: [], key: "" });
+        setMessage("Revisi item UAR disimpan dan dicatat pada riwayat.");
     };
 
     const confirmAction = (): void => {
@@ -332,7 +422,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
 
             return;
         }
-        if (actionModal === "SUBMIT") {
+        if (actionModal === "SUBMIT" || actionModal === "APPROVE") {
             for (const item of request.items) {
                 if (!selected.includes(item.id)) {
                     continue;
@@ -353,7 +443,13 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
             return;
         }
 
-        const updated: ReviewRequestInterface = applyUARAction(request, {
+        const withRevision: ReviewRequestInterface = appendUARRevisionLog(request, effectiveBaselineItems, {
+            actorName: activeActor.label,
+            actorRole: activeActor.role,
+            actorStep: activeActor.step
+        });
+
+        const updated: ReviewRequestInterface = applyUARAction(withRevision, {
             action: actionModal,
             actorName: activeActor.label,
             actorRole: activeActor.role,
@@ -363,6 +459,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
         });
 
         updateCampaign(updated);
+        setTurnBaseline({ items: [], key: "" });
+        setBulkFollowUpCode("");
         setSelected([]);
         setRemarks("");
         setActionModal("");
@@ -413,6 +511,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                         onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
                             setActorKey(event.target.value);
                             setSelected([]);
+                            setBulkFollowUpCode("");
+                            setTurnBaseline({ items: [], key: "" });
                             setActionModal("");
                         } }
                     >
@@ -596,6 +696,8 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                                 onClick={ (): void => {
                                                                     setRequestId(entry.id);
                                                                     setSelected([]);
+                                                                    setBulkFollowUpCode("");
+                                                                    setTurnBaseline({ items: [], key: "" });
                                                                     setPage(0);
                                                                     setUserSearch("");
                                                                     setAccountFilter("All");
@@ -840,10 +942,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                 const isEligible: boolean = eligible.some(
                                                     (entry: AccessItemInterface): boolean => entry.id === item.id
                                                 );
-                                                const canEditItem: boolean =
-                                                    activeActor.role === "DRAFTER_UAR" &&
-                                                    item.currentBpoStep === 0 &&
-                                                    (item.status === "Draft" || item.status === "Returned");
+                                                const canEditItem: boolean = canEditUARItem(item, activeActor);
                                                 const code: string = resolveFollowUpActionCode(
                                                     item.followUpActionCode,
                                                     item.recommendation
@@ -940,7 +1039,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                                             <TextField
                                                                 select
                                                                 size="small"
-                                                                sx={ { minWidth: 280 } }
+                                                                sx={ { minWidth: 310 } }
                                                                 value={ code }
                                                                 disabled={ !canEditItem }
                                                                 onChange={ (event: ChangeEvent<HTMLInputElement>): void => {
@@ -1116,11 +1215,44 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                             <Panel>
                                 <Row>
                                     <Typography variant="body2">{ selected.length } item dipilih</Typography>
+                                    <TextField
+                                        select
+                                        size="small"
+                                        label="Tindak Lanjut (Bulk)"
+                                        sx={ { minWidth: 280 } }
+                                        value={ bulkFollowUpCode }
+                                        disabled={ !canEditCampaign || !selected.length }
+                                        onChange={ (event: ChangeEvent<HTMLInputElement>): void =>
+                                            setBulkFollowUpCode(event.target.value)
+                                        }
+                                    >
+                                        { followUpOptions.map(
+                                            (opt: GeneralVariableLoVInterface): ReactElement => (
+                                                <MenuItem key={ opt.variableCode } value={ opt.variableCode }>
+                                                    { opt.variableLabel }
+                                                </MenuItem>
+                                            )
+                                        ) }
+                                    </TextField>
+                                    <Button
+                                        variant="outlined"
+                                        disabled={ !canEditCampaign || !selected.length || !bulkFollowUpCode }
+                                        onClick={ applyBulkFollowUp }
+                                    >
+                                        Terapkan
+                                    </Button>
+                                    <Button
+                                        variant="outlined"
+                                        disabled={ !canEditCampaign || !pendingRevisionDiff }
+                                        onClick={ saveRevisions }
+                                    >
+                                        Simpan Revisi
+                                    </Button>
                                     <Box flexGrow={ 1 } />
                                     { activeActor.role === "DRAFTER_UAR" ? (
                                         <Button
                                             variant="contained"
-                                            disabled={ !selected.length }
+                                            disabled={ !canEditCampaign || !selected.length }
                                             onClick={ (): void => {
                                                 setRemarks("");
                                                 setActionModal("SUBMIT");
@@ -1132,7 +1264,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                         <>
                                             <Button
                                                 variant="outlined"
-                                                disabled={ !selected.length }
+                                                disabled={ !canEditCampaign || !selected.length }
                                                 onClick={ (): void => {
                                                     setRemarks("");
                                                     setActionModal("RETURN");
@@ -1145,7 +1277,7 @@ const UARPage: FunctionComponent<IdentifiableComponentInterface> = (): ReactElem
                                             </Button>
                                             <Button
                                                 variant="contained"
-                                                disabled={ !selected.length }
+                                                disabled={ !canEditCampaign || !selected.length }
                                                 onClick={ (): void => {
                                                     setRemarks("");
                                                     setActionModal("APPROVE");

@@ -21,8 +21,9 @@ Dokumen [Highlight_Guidelines_UAM_UAR_Technical.pdf](../references/Highlight_Gui
 
 ### 1B.1. Ketentuan Proses UAM — Referensi Bagian E
 1. **Siklus & SLA Pelaporan:** Siklus baku UAM mengikuti konfigurasi periode aplikasi (**Triwulanan / *Quarterly*** atau **Bulanan / *Monthly***) dengan batas pelaporan SLA **tanggal 15 bulan N+1** setelah periode berakhir (mis. Q1 → 15 April, Q4 → 15 Januari tahun berikutnya).
-2. **Tampilan Detail Aplikasi UAM (*History-First*):** Saat pengguna membuka detail aplikasi di halaman UAM, tampilan pertama hanya menampilkan **Tabel History UAM** (`Request`, `Periode`, `SLA Pelaporan`, `Tahap Approval`, `Status`, `Aksi`); **Matriks Boolean `Position × Role`** ditampilkan pada form pembuatan/pengajuan request dan halaman detail request (tanpa input jenis siklus, memo perbandingan, maupun referensi dokumen SoD pada form buat request).
-3. **Prinsip Independensi Final Approver:** Penyetuju akhir (*final approver*) tidak boleh memiliki user akses aktif pada aplikasi yang sedang disetujui; bila memiliki akses, persetujuan akhir dieskalasi ke pejabat satu tingkat lebih tinggi.
+2. **Tampilan Detail Aplikasi UAM (*History-First*, Sticky Matriks Minimalis & Diff Persisten):** Saat pengguna membuka detail aplikasi di halaman UAM, tampilan pertama hanya menampilkan **Tabel History UAM** (`Request`, `Periode`, `SLA Pelaporan`, `Tahap Approval`, `Status`, `Aksi`); **Matriks Boolean `Position × Role`** ditampilkan langsung secara minimalis pada form pembuatan/pengajuan request dan halaman detail request (tanpa teks pengantar, tanpa chip mode edit, tanpa legenda, kolom **`Position` sticky** hanya menampilkan nama Position tanpa jumlah user maupun kode/unit, serta badge `+ Ditambahkan` / `− Dicabut` langsung di dalam sel berubah). Setiap transaksi UAM menyimpan `baselineMatrix` *immutable* sehingga diff selalu terlihat akurat pada seluruh data riwayat (termasuk yang sudah `Approved`).
+3. **Active-Holder Editing (`Drafter` & `AO 1..N`):** Hak edit matriks `Position × Role` mengikuti pemegang giliran step aktif — **Drafter UAM** saat step `0` (`Draft`/`Returned`), dan **`AO k`** saat step `k` (`Pending`/`Returned`) apabila AO perlu mengoreksi langsung sebelum `Approve` atau `Return` (setiap revisi AO otomatis dicatat ke riwayat approval). Non-pemegang giliran dan tiket `Approved` selalu *read-only*.
+4. **Prinsip Independensi Final Approver:** Penyetuju akhir (*final approver*) tidak boleh memiliki user akses aktif pada aplikasi yang sedang disetujui; bila memiliki akses, persetujuan akhir dieskalasi ke pejabat satu tingkat lebih tinggi.
 
 ### 1B.2. Ketentuan Proses UAR, Granularitas 1 Baris per `User × Role` & 9 Opsi Tindak Lanjut Dinamis — Referensi Bagian F
 1. **Siklus, SLA & Batas Workflow:** UAR dilaksanakan **Bulanan (*Monthly*)** dengan SLA pelaporan **tanggal 15 bulan N+1**. Alur persetujuan berhenti pada status akhir **`Approved`** oleh BPO sebagai dasar eksekusi manual tim IT Telin.
@@ -34,15 +35,15 @@ Dokumen [Highlight_Guidelines_UAM_UAR_Technical.pdf](../references/Highlight_Gui
 
 | No | Kode (`variable_code`) | Label Tindak Lanjut (`variable_label`) | Dampak Akses | Syarat Metadata / Dokumen Pendukung (`extra_config`) |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | `OK_ACCORDING_TO_ASSIGNMENT` | **Tetap Aktif Sesuai Penugasan** | Akses tetap aktif | Untuk `User Review` wajib **BA Penugasan** (berlaku maks. 1 tahun). |
-| 2 | `ROLE_MODIFICATION` | **Perubahan Role** | Modifikasi role oleh tim IT Telin | Wajib **Role Tujuan** + **BA Perubahan Role**. |
-| 3 | `REQUEST_EXCEPTION` | **Pengecualian Khusus (Exception)** | Pengecualian khusus | Wajib **NDE** + **BA Exception** (berlaku maks. 1 tahun). |
-| 4 | `DELETE_ROLE` | **Hapus Role Spesifik** | Hapus role tertentu pada baris ini saja | User tetap dapat mempertahankan role lainnya. |
-| 5 | `DELETE_RETIREMENT` | **Hapus karena Pensiun** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
-| 6 | `DELETE_INACTIVE_90_DAYS` | **Hapus karena Tidak Login > 90 Hari** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
-| 7 | `DELETE_MISMATCH_UAM` | **Hapus karena Tidak Sesuai UAM** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
-| 8 | `DELETE_MUTATION_PROMOTION` | **Hapus karena Mutasi / Promosi / Resign** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
-| 9 | `REMOVE_USER_FROM_APP` | **Hapus / Nonaktifkan User dari Aplikasi Langsung** | Nonaktifkan/hapus akses langsung user pada aplikasi (`iam_user_application_access`) | `Position` & `Role` user tetap utuh; eksekusi manual tim IT Telin pasca-Approved. |
+| 1 | `OK_ACCORDING_TO_ASSIGNMENT` | **OK according to assignment** | Akses tetap aktif | Untuk `User Review` wajib **BA Penugasan** (berlaku maks. 1 tahun). |
+| 2 | `ROLE_MODIFICATION` | **Role Modification** | Modifikasi role oleh tim IT Telin | Wajib **Role Tujuan** + **Berita Acara**. |
+| 3 | `REQUEST_EXCEPTION` | **Request Exception** | Pengecualian khusus | Wajib **NDE** + **BA Exception** (berlaku maks. 1 tahun). |
+| 4 | `DELETE_ROLE` | **Delete Role** | Hapus role tertentu pada baris ini saja | User tetap dapat mempertahankan role lainnya. |
+| 5 | `DELETE_RETIREMENT` | **Delete due to retirement** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 6 | `DELETE_INACTIVE_90_DAYS` | **Delete for not logging in > 90 days** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 7 | `DELETE_MISMATCH_UAM` | **Delete because it doesn't match UAM** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 8 | `DELETE_MUTATION_PROMOTION` | **Delete due to mutation and/or promotion** | Hapus seluruh akses user pada aplikasi | Eksekusi manual tim IT Telin pasca-Approved. |
+| 9 | `DELETE_USER_FROM_APPLICATION` | **Delete User from Application** | Nonaktifkan/hapus akses langsung user pada aplikasi (`iam_user_application_access`) | `Position` & `Role` user tetap utuh; eksekusi manual tim IT Telin pasca-Approved. |
 
 ---
 
@@ -195,7 +196,8 @@ flowchart TD
     Submit -- "Simpan Draft" --> StatusDraft["Status: Draft (Kembali Tercatat di Tabel History UAM)"]
     Submit -- "Submit ke AO" --> PendingAO["Status: Pending (Kirim ke AO Step k, mulai k=1)"]
     DetailView --> PendingAO
-    PendingAO --> DecisionAO{"Keputusan Application Owner (AO Step k)"}
+    PendingAO --> EditAO["Active-Holder Editing: AO Step k Dapat Mengoreksi Matriks (Otomatis Dicatat di Log)"]
+    EditAO --> DecisionAO{"Keputusan Application Owner (AO Step k)"}
     DecisionAO -- "Return (Wajib Remarks)" --> CheckReturnAO{"Apakah k > 1?"}
     CheckReturnAO -- "Ya (k > 1)" --> ReturnPrevAO["Status: Returned ke AO Step k-1 (current_step = k-1)"]
     ReturnPrevAO --> ReviewPrevAO{"Tindakan AO Step k-1"}
@@ -226,9 +228,9 @@ sequenceDiagram
     Drafter->>UI: Buka Detail Aplikasi -> Buat Request UAM & Submit
     UI->>API: POST /uam/requests (submitImmediately=true)
     API->>DB: Insert uam_request (Pending, current_step=1) + log
-    AO1->>UI: Review & Approve (Step 1 -> Step 2)
-    UI->>API: POST /uam/requests/{id}/actions (action=APPROVE)
-    API->>DB: Update current_step=2, status=Pending + log
+    AO1->>UI: Review (+ opsional koreksi matriks AO 1 -> log Revisi Matriks) & Approve (Step 1 -> Step 2)
+    UI->>API: POST /uam/requests/{id}/actions (action=APPROVE, matrixUpdates?)
+    API->>DB: Update matrix & changeItems (baselineMatrix tetap immutable) + current_step=2, status=Pending + log
     alt Return Berjenjang oleh AO 2 (k > 1)
         AO2->>UI: Return + Remarks wajib
         UI->>API: POST /uam/requests/{id}/actions (action=RETURN, remarks)
@@ -270,20 +272,21 @@ flowchart TD
     ListCampaign --> Create["Drafter UAR Buat Campaign & Populate Baseline dari UAM + WSO2IS + hr_user"]
     Create --> ReviewItem["Drafter Evaluasi Tiap Item: Pilih Tindak Lanjut UAR (dari API LoV) + Isi Justifikasi + NDE"]
     ReviewItem --> SubmitBPO["Bulk / Partial Submit Item Terpilih ke BPO (Item Status: Pending)"]
-    SubmitBPO --> ReviewBPO{"Keputusan Business Process Owner (BPO Step m)"}
+    SubmitBPO --> EditBPO["Active-Holder Editing: BPO Step m Dapat Mengoreksi Item & Bulk Action (Otomatis Dicatat di Log)"]
+    EditBPO --> ReviewBPO{"Keputusan Business Process Owner (BPO Step m)"}
     ReviewBPO -- "Return (Wajib Remarks)" --> CheckReturnBPO{"Apakah m > 1?"}
     CheckReturnBPO -- "Ya (m > 1)" --> ItemReturnPrev["Item Status: Returned ke BPO Step m-1 (current_bpo_step = m-1)"]
-    ItemReturnPrev --> ReviewPrevBPO{"Tindakan BPO Step m-1"}
-    ReviewPrevBPO -- "Teruskan Ulang (Approve)" --> ReviewBPO
+    ItemReturnPrev --> ReviewPrevBPO{"Tindakan BPO Step m-1 (Bisa Edit Item)"}
+    ReviewPrevBPO -- "Teruskan Ulang (Approve)" --> EditBPO
     ReviewPrevBPO -- "Return Lebih Lanjut (Wajib Remarks)" --> CheckReturnBPO
     CheckReturnBPO -- "Tidak (m == 1)" --> ItemReturn["Item Status: Returned ke Drafter UAR (current_bpo_step = 0)"]
     ItemReturn --> ReviewItem
     ReviewBPO -- "Approve" --> CheckLastBPO{"Apakah m == N (BPO Terakhir)?"}
     CheckLastBPO -- "Tidak (m < N)" --> NextBPO["Lanjut ke BPO Step m+1"]
-    NextBPO --> ReviewBPO
+    NextBPO --> EditBPO
     CheckLastBPO -- "Ya (m == N)" --> ItemApproved["Item Status: Approved"]
     ItemApproved --> CheckAll{"Seluruh Item dalam Campaign Approved?"}
-    CheckAll -- "Belum" --> ReviewBPO
+    CheckAll -- "Belum" --> EditBPO
     CheckAll -- "Ya" --> CampaignApproved["Status Campaign: Approved (Final)"]
     CampaignApproved --> Handover["Export Laporan UAR Approved (CSV/Excel + NDE) -> Handover Manual ke Tim IT Telin"]
     Handover --> End(["Selesai (Eksekusi Revoke/Modify Manual oleh IT Telin)"])
@@ -307,28 +310,28 @@ sequenceDiagram
     Drafter->>UI: Isi Recommendation + Justification lalu Submit ke BPO 1
     UI->>API: POST /uar/campaigns/{id}/actions (action=SUBMIT, itemIds)
     API->>DB: Update item status=Pending, current_bpo_step=1
-    BPO1->>UI: Approve item -> lanjut ke BPO 2
-    UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds)
-    API->>DB: Update item status=Pending, current_bpo_step=2
+    BPO1->>UI: Review (+ opsional koreksi item/bulk action BPO 1 -> log Revisi Item UAR) & Approve -> BPO 2
+    UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds, itemUpdates?)
+    API->>DB: Update revisi item + log Revisi Item UAR (BPO 1) + status=Pending, current_bpo_step=2
     alt Return Berjenjang oleh BPO 2 (m > 1)
-        BPO2->>UI: Return item terpilih + Remarks wajib
-        UI->>API: POST /uar/campaigns/{id}/actions (action=RETURN, itemIds, remarks)
-        API->>DB: Update item status=Returned, current_bpo_step=1, returned_from_step=2, returned_to_step=1 + log
-        Note over BPO1,UI: Item kembali ke BPO 1 (BUKAN langsung ke Drafter UAR)
+        BPO2->>UI: Opsional koreksi item + Return item terpilih + Remarks wajib
+        UI->>API: POST /uar/campaigns/{id}/actions (action=RETURN, itemIds, remarks, itemUpdates?)
+        API->>DB: Update revisi item (bila ada) + status=Returned, current_bpo_step=1, returned_from_step=2, returned_to_step=1 + log
+        Note over BPO1,UI: Item kembali ke BPO 1 (BUKAN langsung ke Drafter UAR); BPO 1 dapat mengedit item aktif
         alt BPO 1 meneruskan kembali ke BPO 2
-            BPO1->>UI: Approve / Teruskan item ke BPO 2
-            UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds)
-            API->>DB: Update item status=Pending, current_bpo_step=2 + log
+            BPO1->>UI: Opsional koreksi item + Approve / Teruskan item ke BPO 2
+            UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds, itemUpdates?)
+            API->>DB: Update revisi item + status=Pending, current_bpo_step=2 + log
         else BPO 1 me-return ke Drafter UAR (m == 1)
             BPO1->>UI: Return + Remarks wajib
-            UI->>API: POST /uar/campaigns/{id}/actions (action=RETURN, itemIds, remarks)
-            API->>DB: Update item status=Returned, current_bpo_step=0, returned_from_step=1, returned_to_step=0 + log
+            UI->>API: POST /uar/campaigns/{id}/actions (action=RETURN, itemIds, remarks, itemUpdates?)
+            API->>DB: Update status=Returned, current_bpo_step=0, returned_from_step=1, returned_to_step=0 + log
             Drafter->>UI: Revisi item & Resubmit ke BPO 1
         end
     else Final Approve oleh BPO N
-        BPO2->>UI: Approve item (Step N)
-        UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds)
-        API->>DB: Item -> Approved; jika semua item Approved -> Campaign status=Approved
+        BPO2->>UI: Opsional koreksi item + Approve item (Step N)
+        UI->>API: POST /uar/campaigns/{id}/actions (action=APPROVE, itemIds, itemUpdates?)
+        API->>DB: Validasi BA/Role/NDE + Item -> Approved; jika semua item Approved -> Campaign status=Approved (Read-Only)
     end
     Drafter->>UI: Download CSV (Excel) Laporan UAR Approved
     Drafter->>IT: Handover Laporan UAR Approved & NDE untuk eksekusi manual IT Telin
@@ -409,7 +412,7 @@ stateDiagram-v2
 | `Pending` atau `Returned`, `step = 1` | `AO 1` / `BPO 1` | `RETURN` *(wajib remarks)* | **`Returned`**, `step = 0` | **`1 → 0`** *(kembali ke Drafter)* |
 | `Returned`, `step = 0` | Drafter UAM / UAR | `RESUBMIT` | `Pending`, `step = 1` | `null → null` *(mulai lagi dari Step 1)* |
 
-*Catatan UAR:* Pada UAR, transisi status & `current_bpo_step` terjadi pada **level item (`uar_review_item`)** secara individual/bulk, sedangkan status level campaign (`uar_campaign`) dihitung secara agregat (`Approved` jika semua item `Approved`, `Returned` jika minimal satu item `Returned`, `Pending` jika minimal satu item `Pending`, selain itu `Draft`).
+*Catatan UAR & Active-Holder Editing:* Pada UAR, transisi status & `current_bpo_step` terjadi pada **level item (`uar_review_item`)** secara individual/bulk, sedangkan status level campaign (`uar_campaign`) dihitung secara agregat (`Approved` jika semua item `Approved`, `Returned` jika minimal satu item `Returned`, `Pending` jika minimal satu item `Pending`, selain itu `Draft`). Pemegang giliran aktif (`Drafter UAR` di step `0` saat `Draft`/`Returned`, atau `BPO k` di step `k` saat `Pending`/`Returned`) dapat mengedit item & *bulk action* secara langsung (otomatis tercatat sebagai `Revisi Item UAR`), sementara aktor non-pemegang step dan status `Approved` bersifat *read-only*.
 
 ---
 

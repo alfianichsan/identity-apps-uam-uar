@@ -106,7 +106,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-01",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "OK_ACCORDING_TO_ASSIGNMENT",
-      "variableLabel": "Tetap Aktif Sesuai Penugasan",
+      "variableLabel": "OK according to assignment",
       "description": "User tetap aktif sesuai penugasan (wajib BA Penugasan maks. 1 tahun untuk User Review).",
       "sortOrder": 1,
       "isActive": true,
@@ -116,8 +116,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-02",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "ROLE_MODIFICATION",
-      "variableLabel": "Perubahan Role",
-      "description": "Modifikasi role user sesuai jabatan terbaru (wajib role tujuan & BA Perubahan Role).",
+      "variableLabel": "Role Modification",
+      "description": "Perubahan/penyesuaian role user (wajib mencantumkan role tujuan & Berita Acara).",
       "sortOrder": 2,
       "isActive": true,
       "extraConfig": { "requiresTargetRole": true, "requiresBa": true }
@@ -126,8 +126,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-03",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "REQUEST_EXCEPTION",
-      "variableLabel": "Pengecualian Khusus (Exception)",
-      "description": "Pengecualian khusus dengan NDE dan BA Exception (maks. 1 tahun).",
+      "variableLabel": "Request Exception",
+      "description": "Pengecualian khusus (dilengkapi NDE pengajuan & Berita Acara Exception maks. 1 tahun).",
       "sortOrder": 3,
       "isActive": true,
       "extraConfig": { "requiresBa": true, "maxBaOneYear": true, "requiresNde": true }
@@ -136,8 +136,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-04",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "DELETE_ROLE",
-      "variableLabel": "Hapus Role Spesifik",
-      "description": "Hapus role spesifik tertentu tanpa menghapus akun user pada aplikasi.",
+      "variableLabel": "Delete Role",
+      "description": "Menghapus role spesifik tertentu tanpa menghapus user sepenuhnya dari aplikasi.",
       "sortOrder": 4,
       "isActive": true,
       "extraConfig": { "fullDeactivate": false }
@@ -146,8 +146,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-05",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "DELETE_RETIREMENT",
-      "variableLabel": "Hapus karena Pensiun",
-      "description": "Hapus seluruh role/akses user karena pensiun.",
+      "variableLabel": "Delete due to retirement",
+      "description": "Menghapus akses user dari aplikasi karena pensiun.",
       "sortOrder": 5,
       "isActive": true,
       "extraConfig": { "fullDeactivate": true }
@@ -156,8 +156,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-06",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "DELETE_INACTIVE_90_DAYS",
-      "variableLabel": "Hapus karena Tidak Login > 90 Hari",
-      "description": "Hapus seluruh role/akses user karena tidak pernah login lebih dari 90 hari.",
+      "variableLabel": "Delete for not logging in > 90 days",
+      "description": "Menghapus akses user karena tidak login lebih dari 90 hari.",
       "sortOrder": 6,
       "isActive": true,
       "extraConfig": { "fullDeactivate": true }
@@ -166,8 +166,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-07",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "DELETE_MISMATCH_UAM",
-      "variableLabel": "Hapus karena Tidak Sesuai UAM",
-      "description": "Hapus seluruh role/akses user karena tidak sesuai dengan matriks UAM.",
+      "variableLabel": "Delete because it doesn't match UAM",
+      "description": "Menghapus akses user karena jabatan/role tidak sesuai matriks UAM.",
       "sortOrder": 7,
       "isActive": true,
       "extraConfig": { "fullDeactivate": true }
@@ -176,8 +176,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
       "id": "var-uar-08",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
       "variableCode": "DELETE_MUTATION_PROMOTION",
-      "variableLabel": "Hapus karena Mutasi / Promosi / Resign",
-      "description": "Hapus seluruh role/akses user karena mutasi, promosi, atau resign.",
+      "variableLabel": "Delete due to mutation and/or promotion",
+      "description": "Menghapus akses user karena mutasi, promosi, atau resign.",
       "sortOrder": 8,
       "isActive": true,
       "extraConfig": { "fullDeactivate": true }
@@ -185,9 +185,9 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
     {
       "id": "var-uar-09",
       "entityGroup": "UAR_FOLLOW_UP_ACTION",
-      "variableCode": "REMOVE_USER_FROM_APP",
-      "variableLabel": "Hapus / Nonaktifkan User dari Aplikasi Langsung",
-      "description": "Nonaktifkan atau hapus akses user pada aplikasi secara langsung tanpa mengubah Position maupun Role.",
+      "variableCode": "DELETE_USER_FROM_APPLICATION",
+      "variableLabel": "Delete User from Application",
+      "description": "Menghapus/menonaktifkan akses user dari aplikasi secara langsung tanpa mengubah Position maupun Role.",
       "sortOrder": 9,
       "isActive": true,
       "extraConfig": { "fullDeactivate": true, "directAppUserRemoval": true }
@@ -320,8 +320,9 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 | `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks boolean aktif `Position × Role` (`granted: true/false`) beserta metadata `userCount` per Position. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests` | Mengambil daftar tiket/request UAM dengan filter aplikasi, status, tipe (`MATRIX_REVIEW`, `ACCESS_CHANGE`), dan peran user login. | `console/uam` |
 | `POST` | `/api/uam-uar/v1/uam/requests` | Membuat tiket UAM baru (`Draft` atau langsung `Pending` ke AO Step 1) untuk perubahan Matriks `Position × Role`. | `console/uam` |
-| `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | Mengambil detail tiket UAM (snapshot matriks/diff `GRANT`/`REVOKE`, progres AO, dan riwayat approval). | `console/uam` |
-| `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | Menjalankan aksi workflow UAM (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN` + remarks). | `console/uam` |
+| `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | Mengambil detail tiket UAM (snapshot `baselineMatrix` immutable vs `matrix`, diff `GRANT`/`REVOKE`, `canEditMatrix`, progres AO, dan riwayat approval). | `console/uam` |
+| `PATCH` | `/api/uam-uar/v1/uam/requests/{requestId}` | Menyimpan revisi matriks `Position × Role` oleh pemegang step aktif (**Active-Holder Editing**: Drafter step `0` atau `AO k` step `k`) dan mencatat entri `Revisi Matriks` pada log. | `console/uam` |
+| `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | Menjalankan aksi workflow UAM (`SUBMIT`, `RESUBMIT`, `APPROVE`, `RETURN` + remarks) dengan dukungan opsional `matrixUpdates[]` dari pemegang step aktif. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}/export` | Mengunduh laporan matriks/request UAM Approved dalam format CSV untuk handover IT Telin. | `console/uam` |
 
 #### Rincian Endpoint Domain 2
@@ -422,6 +423,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "status": "Pending",
   "currentStepOrder": 1,
   "totalSteps": 2,
+  "canEditMatrix": true,
   "allowedActions": ["APPROVE", "RETURN"],
   "items": [
     {
@@ -453,17 +455,26 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 }
 ```
 
-##### 2.5. `POST /api/uam-uar/v1/uam/requests/{requestId}/actions`
-- **Keperluan API:** Menjalankan transisi state machine tiket UAM secara terpusat: `SUBMIT` / `RESUBMIT` (oleh Drafter UAM ke `AO 1`), `APPROVE` (oleh AO pada `current_step_order`, otomatis naik ke `step + 1` atau menjadi **`Approved`** final untuk handover IT Telin bila step terakhir), dan **`RETURN` Berjenjang** (oleh AO dengan `remarks` wajib).
-- **Aturan Perhitungan Return Berjenjang (`FRS-M3-05`):**
+##### 2.5. `PATCH /api/uam-uar/v1/uam/requests/{requestId}` & `POST /api/uam-uar/v1/uam/requests/{requestId}/actions`
+- **Keperluan API:**
+  - `PATCH /api/uam-uar/v1/uam/requests/{requestId}`: Mengizinkan pemegang giliran aktif (**Active-Holder Editing** — Drafter UAM saat `step = 0` atau `AO k` saat `step = k`, selama `status <> 'Approved'`) menyimpan revisi matriks `Position × Role` sambil menjaga `baselineMatrix` tetap *immutable* dan mencatat log `Revisi Matriks`.
+  - `POST /api/uam-uar/v1/uam/requests/{requestId}/actions`: Menjalankan transisi state machine tiket UAM secara terpusat: `SUBMIT` / `RESUBMIT` (oleh Drafter UAM ke `AO 1`), `APPROVE` (oleh AO pada `current_step_order`, otomatis naik ke `step + 1` atau menjadi **`Approved`** final untuk handover IT Telin bila step terakhir), dan **`RETURN` Berjenjang** (oleh AO dengan `remarks` wajib). Payload menerima properti opsional **`matrixUpdates[]`** agar koreksi matriks oleh pemegang step aktif otomatis tersimpan dan tercatat log sebelum transisi dijalankan.
+- **Aturan Perhitungan Return Berjenjang (`FRS-M3-04`):**
   - `targetStep = currentStepOrder - 1` (jika `currentStepOrder > 1`, tiket mundur satu tingkat ke `AO (currentStepOrder - 1)`; jika `currentStepOrder == 1`, `targetStep = 0` kembali ke `Drafter UAM`).
   - Backend menyimpan `returned_from_step = currentStepOrder`, `returned_to_step = targetStep`, `current_step_order = targetStep`, dan menambah `return_count`.
-- **Tabel Database Terkait:** `uam_request`, `uam_approval_logs`, `pic_approval_steps`.
-- **Contoh Request (`AO 2` me-return tiket ke `AO 1`):**
+- **Tabel Database Terkait:** `uam_request`, `uam_request_items`, `uam_approval_logs`, `pic_approval_steps`.
+- **Contoh Request (`AO 1` mengoreksi 1 sel matriks sekaligus `APPROVE` ke `AO 2`, atau `AO 2` me-return tiket ke `AO 1`):**
 ```json
 {
-  "action": "RETURN",
-  "remarks": "Mohon AO 1 mengklarifikasi pemberian (GRANT) role Editor pada posisi POS-101 sebelum disetujui AO 2."
+  "action": "APPROVE",
+  "remarks": "Menyesuaikan role Editor pada POS-101 sebelum diteruskan ke AO 2.",
+  "matrixUpdates": [
+    {
+      "positionCode": "POS-101",
+      "wso2RoleId": "role-uuid-2",
+      "granted": false
+    }
+  ]
 }
 ```
 - **Contoh Response (`200 OK` — mundur dari Step 2 ke Step 1):**
@@ -624,8 +635,12 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```
 
 ##### 3.4. `PATCH /api/uam-uar/v1/uar/campaigns/{campaignId}/items`
-- **Keperluan API:** Menyimpan perubahan evaluasi oleh **Drafter UAR** untuk satu atau beberapa baris `User × Role` sekaligus (`followUpActionCode` yang valid di 9 opsi `m_general_variable` dengan `entity_group = 'UAR_FOLLOW_UP_ACTION'`, `actionType`: `CERTIFY | DEACTIVATE_APP_USER | ACTIVATE_APP_USER`, `targetRoleName`, `supportingDocRef`, `supportingDocValidUntil`, `justification`, `reviewerComment`) serta pembaruan `ndeNumber` campaign selama item berstatus `Draft` atau `Returned`. Untuk `REMOVE_USER_FROM_APP` (`DEACTIVATE_APP_USER`), `Position` dan `Role` user tidak diubah.
-- **Tabel Database Terkait:** `uar_review_item`, `uar_campaign`, `m_general_variable`, `user_application_status_logs`.
+- **Keperluan API:** Menyimpan perubahan evaluasi **berbasis Active-Holder Editing** untuk satu atau beberapa baris `User × Role` sekaligus (`followUpActionCode` yang valid di 9 opsi `m_general_variable` dengan `entity_group = 'UAR_FOLLOW_UP_ACTION'`, `actionType`: `CERTIFY | DEACTIVATE_APP_USER | ACTIVATE_APP_USER`, `targetRoleName`, `supportingDocRef`, `supportingDocValidUntil`, `justification`, `reviewerComment`) serta pembaruan `ndeNumber` campaign (khusus Drafter UAR saat seluruh item masih di step `0`). Untuk `DELETE_USER_FROM_APPLICATION` (`DEACTIVATE_APP_USER`), `Position` dan `Role` user tidak diubah.
+- **Aturan Otorisasi Active-Holder (Wajib):**
+  - **Step `0` (`Draft` / `Returned`):** hanya `Drafter UAR` aplikasi terkait yang berhak mengubah item.
+  - **Step `k` (`Pending` / `Returned`):** `BPO k` yang sedang memegang giliran step aktif berhak langsung mengedit item & *bulk action*; backend otomatis mencatat jejak `Revisi Item UAR (BPO k)` pada `uar_approval_logs`.
+  - Mengembalikan **`403 Forbidden`** bila pemanggil bukan pemegang step aktif atau bila item/campaign sudah berstatus **`Approved`**.
+- **Tabel Database Terkait:** `uar_review_item`, `uar_campaign`, `uar_approval_logs`, `m_general_variable`, `user_application_status_logs`.
 - **Contoh Request (`PATCH .../items` — 9 Opsi Dynamic LoV `followUpActionCode` & Validasi BA Maks. 1 Tahun):**
 ```json
 {
@@ -657,17 +672,26 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 ```
 
 ##### 3.5. `POST /api/uam-uar/v1/uar/campaigns/{campaignId}/actions`
-- **Keperluan API:** Menjalankan transisi status *bulk* atau *partial* atas subset `itemIds[]`: `SUBMIT` / `RESUBMIT` (oleh Drafter UAR ke `BPO 1`, wajib seluruh item terpilih memiliki `justification`), `APPROVE` (oleh BPO step aktif; melaju ke `BPO (m + 1)` atau **`Approved`** final pada step terakhir untuk handover IT Telin), dan **`RETURN` Berjenjang per Item** (oleh BPO dengan `remarks` wajib).
-- **Aturan Perhitungan Return Berjenjang (`FRS-M4-04`):**
+- **Keperluan API:** Menjalankan transisi status *bulk* atau *partial* atas subset `itemIds[]`: `SUBMIT` / `RESUBMIT` (oleh Drafter UAR ke `BPO 1`), `APPROVE` (oleh BPO step aktif; melaju ke `BPO (m + 1)` atau **`Approved`** final pada step terakhir untuk handover IT Telin), dan **`RETURN` Berjenjang per Item** (oleh BPO dengan `remarks` wajib). Mendukung opsional `itemUpdates[]` agar revisi yang dilakukan oleh **Drafter UAR** maupun **`BPO k` aktif** tersimpan dan tercatat otomatis sebagai `Revisi Item UAR` pada `uar_approval_logs` secara atomik bersama transisi status.
+- **Validasi Wajib pada `SUBMIT` dan `APPROVE`:**
+  - Seluruh item pada `itemIds[]` wajib memiliki `justification` dan memenuhi aturan `extra_config` LoV (`ROLE_MODIFICATION` wajib Role Tujuan + BA; `REQUEST_EXCEPTION` wajib NDE + BA ≤ 1 tahun; `OK_ACCORDING_TO_ASSIGNMENT` bagi `USER_REVIEW` wajib BA ≤ 1 tahun).
+- **Aturan Perhitungan Return Berjenjang (`FRS-M4-05`):**
   - Untuk setiap item terpilih: `targetStep = currentBpoStep - 1` (jika `BPO 2` me-return, item kembali ke `BPO 1`; jika `BPO 1` me-return, `targetStep = 0` kembali ke `Drafter UAR`).
   - Backend menyimpan `returned_from_step = currentBpoStep`, `returned_to_step = targetStep`, `current_bpo_step = targetStep` pada tiap `uar_review_item` dan mencatat `uar_approval_logs`, lalu menghitung ulang status agregat `uar_campaign`.
 - **Tabel Database Terkait:** `uar_campaign`, `uar_review_item`, `uar_approval_logs`, `pic_approval_steps`.
-- **Contoh Request (`BPO 2` me-return 1 item ke `BPO 1`):**
+- **Contoh Request (`BPO 2` me-return 1 item ke `BPO 1` dengan opsional koreksi item):**
 ```json
 {
   "action": "RETURN",
   "itemIds": ["item-uar-2"],
-  "remarks": "Mohon BPO 1 meninjau ulang rekomendasi Retain untuk user berstatus INACTIVE."
+  "remarks": "Mohon BPO 1 meninjau ulang tindak lanjut untuk user berstatus INACTIVE.",
+  "itemUpdates": [
+    {
+      "itemId": "item-uar-2",
+      "followUpActionCode": "DELETE_USER_FROM_APPLICATION",
+      "justification": "Disarankan nonaktifkan langsung dari aplikasi karena status INACTIVE."
+    }
+  ]
 }
 ```
 - **Contoh Response (`200 OK`):**

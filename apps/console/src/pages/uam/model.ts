@@ -7,7 +7,6 @@ export interface Position {
     id: string;
     name: string;
     unit?: string;
-    userCount?: number;
 }
 
 export type MatrixMapping = Record<string, Record<string, boolean>>;
@@ -19,11 +18,6 @@ export interface MatrixChangeItemInterface {
     roleId: string;
     roleName: string;
     action: "GRANT" | "REVOKE";
-}
-
-export interface MatrixRow {
-    position: Position;
-    grants: Map<string, boolean>;
 }
 
 export type Status = "Draft" | "Pending" | "Approved" | "Returned";
@@ -138,28 +132,6 @@ export const computeSlaDueDate = (year: string, period: string): string => {
     const targetYear: number = endMonth === 12 ? yearNum + 1 : yearNum;
 
     return `${targetYear}-${String(nextMonth).padStart(2, "0")}-15`;
-};
-
-export const matrixToRows = (positions: Position[], matrix: MatrixMapping): MatrixRow[] =>
-    positions.map((position: Position): MatrixRow => ({
-        grants: new Map<string, boolean>(Object.entries(matrix[position.id] ?? {})),
-        position
-    }));
-
-/** Counts users per Position as read-only metadata for display on the Position column. */
-export const countUsersByPosition = (
-    positions: Position[],
-    appUsers: AppUserMappingInterface[]
-): Record<string, number> => {
-    const counts: Record<string, number> = {};
-
-    for (const position of positions) {
-        counts[position.id] = appUsers.filter(
-            (user: AppUserMappingInterface): boolean => user.positionCode === position.id
-        ).length;
-    }
-
-    return counts;
 };
 
 /** Derives boolean Position x Role access mapping (Granted / Not Granted) from user assignments. */
@@ -291,11 +263,7 @@ export const defaultBaselineForApp = (applicationId: string, liveRoles: Role[] =
         }
     ];
 
-    const userCounts: Record<string, number> = countUsersByPosition(DEFAULT_UAM_POSITIONS, appUsers);
-    const positions: Position[] = DEFAULT_UAM_POSITIONS.map((pos: Position): Position => ({
-        ...pos,
-        userCount: userCounts[pos.id] ?? 0
-    }));
+    const positions: Position[] = DEFAULT_UAM_POSITIONS.map((pos: Position): Position => ({ ...pos }));
 
     return {
         appUsers,
@@ -352,15 +320,15 @@ export const readUAMStore = (): UAMStoreInterface => {
             const rawPositions: Position[] = Array.isArray(obj.positions)
                 ? (obj.positions as Position[])
                 : DEFAULT_UAM_POSITIONS;
-            const userCounts: Record<string, number> = countUsersByPosition(rawPositions, appUsers);
 
             baselines[appId] = {
                 appUsers,
                 applicationId: typeof obj.applicationId === "string" ? obj.applicationId : appId,
                 matrix: normalizeMatrix(obj.matrix ?? obj.matrixCounts),
                 positions: rawPositions.map((pos: Position): Position => ({
-                    ...pos,
-                    userCount: userCounts[pos.id] ?? pos.userCount ?? 0
+                    id: pos.id,
+                    name: pos.name,
+                    unit: pos.unit
                 })),
                 roles: Array.isArray(obj.roles) ? (obj.roles as Role[]) : []
             };
@@ -389,13 +357,26 @@ export const readUAMStore = (): UAMStoreInterface => {
                 const slaDueDate: string = typeof obj.slaDueDate === "string" && obj.slaDueDate
                     ? obj.slaDueDate
                     : computeSlaDueDate(reviewYear, reviewPeriod);
+                const roles: Role[] = Array.isArray(obj.roles) ? (obj.roles as Role[]) : [];
+                const positions: Position[] = Array.isArray(obj.positions)
+                    ? (obj.positions as Position[])
+                    : DEFAULT_UAM_POSITIONS;
+                const changeItems: MatrixChangeItemInterface[] = computeMatrixChanges(
+                    positions,
+                    roles,
+                    baselineMatrix,
+                    matrix
+                );
 
                 return {
                     ...(obj as unknown as UAMRequest),
                     baselineMatrix,
+                    changeItems,
                     dueDate: slaDueDate,
                     matrix,
-                    requestType: obj.requestType === "ACCESS_CHANGE" ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
+                    positions,
+                    requestType: changeItems.length > 0 ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
+                    roles,
                     slaDueDate
                 };
             });
@@ -462,7 +443,6 @@ export const ensureAppBaseline = (
 
     const nextMatrix: MatrixMapping = {};
     const derivedMatrix: MatrixMapping = deriveBooleanMatrix(existing.positions, liveRoles, nextAppUsers);
-    const userCounts: Record<string, number> = countUsersByPosition(existing.positions, nextAppUsers);
 
     for (const position of existing.positions) {
         nextMatrix[position.id] = {};
@@ -480,10 +460,104 @@ export const ensureAppBaseline = (
         appUsers: nextAppUsers,
         matrix: nextMatrix,
         positions: existing.positions.map((pos: Position): Position => ({
-            ...pos,
-            userCount: userCounts[pos.id] ?? 0
+            id: pos.id,
+            name: pos.name,
+            unit: pos.unit
         })),
         roles: liveRoles
+    };
+};
+
+export interface UAMActorContextInterface {
+    role: "DRAFTER_UAM" | "AO";
+    step: number;
+}
+
+/**
+ * Active-Holder Editing rule:
+ * - Approved requests are always read-only.
+ * - Step 0 (Draft or Returned to Drafter): editable only by Drafter UAM.
+ * - Step k >= 1 (Pending or Returned to AO k): editable only by AO on step k.
+ */
+export const canEditRequestMatrix = (
+    request: UAMRequest | undefined,
+    actor: UAMActorContextInterface | undefined
+): boolean => {
+    if (!request || !actor || request.status === "Approved") {
+        return false;
+    }
+    if (request.currentStepOrder === 0) {
+        return actor.role === "DRAFTER_UAM" && (request.status === "Draft" || request.status === "Returned");
+    }
+
+    return (
+        actor.role === "AO"
+        && actor.step === request.currentStepOrder
+        && (request.status === "Pending" || request.status === "Returned")
+    );
+};
+
+export interface MatrixRevisionParamsInterface {
+    nextMatrix: MatrixMapping;
+    actorName: string;
+    actorRole: "DRAFTER_UAM" | "AO";
+    actorStep: number;
+}
+
+/**
+ * Applies matrix edits made by the active holder (Drafter UAM or active AO step),
+ * keeping baselineMatrix immutable so history always shows Ditambahkan / Dicabut diffs.
+ */
+export const applyMatrixRevision = (
+    request: UAMRequest,
+    params: MatrixRevisionParamsInterface
+): UAMRequest => {
+    if (!canEditRequestMatrix(request, { role: params.actorRole, step: params.actorStep })) {
+        return request;
+    }
+    const delta: MatrixChangeItemInterface[] = computeMatrixChanges(
+        request.positions,
+        request.roles,
+        request.matrix,
+        params.nextMatrix
+    );
+
+    if (delta.length === 0) {
+        return request;
+    }
+    const now: string = new Date().toISOString();
+    const proposedSnapshot: MatrixMapping = JSON.parse(JSON.stringify(params.nextMatrix)) as MatrixMapping;
+    const totalDiffFromBaseline: MatrixChangeItemInterface[] = computeMatrixChanges(
+        request.positions,
+        request.roles,
+        request.baselineMatrix,
+        proposedSnapshot
+    );
+    const deltaSummary: string = delta
+        .map((item: MatrixChangeItemInterface): string =>
+            `${item.action === "GRANT" ? "+ Ditambahkan" : "− Dicabut"}: ${item.positionName} → ${item.roleName}`
+        )
+        .join("; ");
+    const event: ApprovalEvent = {
+        action: params.actorRole === "AO"
+            ? `Revisi Matriks (AO ${params.actorStep})`
+            : "Revisi Matriks (Drafter UAM)",
+        actor: params.actorName,
+        actorRole: params.actorRole,
+        at: now,
+        from: request.status,
+        remarks: deltaSummary,
+        stepOrder: params.actorStep,
+        to: request.status
+    };
+
+    return {
+        ...request,
+        changeItems: totalDiffFromBaseline,
+        history: [ ...request.history, event ],
+        matrix: proposedSnapshot,
+        requestType: totalDiffFromBaseline.length > 0 ? "ACCESS_CHANGE" : "MATRIX_REVIEW",
+        updatedAt: now
     };
 };
 

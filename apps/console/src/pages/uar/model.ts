@@ -46,79 +46,79 @@ const DEFAULT_UAR_FOLLOW_UP_LOV: GeneralVariableLoVInterface[] = [
         isActive: true,
         sortOrder: 1,
         variableCode: "OK_ACCORDING_TO_ASSIGNMENT",
-        variableLabel: "Tetap Aktif Sesuai Penugasan"
+        variableLabel: "OK according to assignment"
     },
     {
-        description: "Modifikasi role user sesuai jabatan terbaru (wajib mencantumkan role tujuan dan BA Perubahan Role).",
+        description: "Perubahan/penyesuaian role user (wajib mencantumkan role tujuan dan Berita Acara).",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { requiresBa: true, requiresTargetRole: true },
         isActive: true,
         sortOrder: 2,
         variableCode: "ROLE_MODIFICATION",
-        variableLabel: "Perubahan Role"
+        variableLabel: "Role Modification"
     },
     {
-        description: "Pengecualian khusus dengan NDE dan BA Exception (masa berlaku maks. 1 tahun).",
+        description: "Pengecualian khusus (dilengkapi NDE pengajuan dan Berita Acara Exception maks. 1 tahun).",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { maxBaOneYear: true, requiresBa: true, requiresNde: true },
         isActive: true,
         sortOrder: 3,
         variableCode: "REQUEST_EXCEPTION",
-        variableLabel: "Pengecualian Khusus (Exception)"
+        variableLabel: "Request Exception"
     },
     {
-        description: "Hapus role spesifik tertentu tanpa menghapus akun user pada aplikasi.",
+        description: "Menghapus role spesifik tertentu tanpa menghapus user sepenuhnya dari aplikasi.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { fullDeactivate: false },
         isActive: true,
         sortOrder: 4,
         variableCode: "DELETE_ROLE",
-        variableLabel: "Hapus Role Spesifik"
+        variableLabel: "Delete Role"
     },
     {
-        description: "Hapus seluruh role/akses user karena pensiun.",
+        description: "Menghapus akses user dari aplikasi karena pensiun.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { fullDeactivate: true },
         isActive: true,
         sortOrder: 5,
         variableCode: "DELETE_RETIREMENT",
-        variableLabel: "Hapus karena Pensiun"
+        variableLabel: "Delete due to retirement"
     },
     {
-        description: "Hapus seluruh role/akses user karena tidak pernah login lebih dari 90 hari.",
+        description: "Menghapus akses user karena tidak login lebih dari 90 hari.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { fullDeactivate: true },
         isActive: true,
         sortOrder: 6,
         variableCode: "DELETE_INACTIVE_90_DAYS",
-        variableLabel: "Hapus karena Tidak Login > 90 Hari"
+        variableLabel: "Delete for not logging in > 90 days"
     },
     {
-        description: "Hapus seluruh role/akses user karena tidak sesuai dengan matriks UAM.",
+        description: "Menghapus akses user karena jabatan/role tidak sesuai matriks UAM.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { fullDeactivate: true },
         isActive: true,
         sortOrder: 7,
         variableCode: "DELETE_MISMATCH_UAM",
-        variableLabel: "Hapus karena Tidak Sesuai UAM"
+        variableLabel: "Delete because it doesn't match UAM"
     },
     {
-        description: "Hapus seluruh role/akses user karena mutasi, promosi, atau resign.",
+        description: "Menghapus akses user karena mutasi, promosi, atau resign.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { fullDeactivate: true },
         isActive: true,
         sortOrder: 8,
         variableCode: "DELETE_MUTATION_PROMOTION",
-        variableLabel: "Hapus karena Mutasi / Promosi / Resign"
+        variableLabel: "Delete due to mutation and/or promotion"
     },
     {
-        description: "Nonaktifkan atau hapus akses user pada aplikasi secara langsung tanpa mengubah Position maupun Role.",
+        description: "Menghapus/menonaktifkan akses user dari aplikasi secara langsung tanpa mengubah Position maupun Role.",
         entityGroup: UAR_FOLLOW_UP_ENTITY_GROUP,
         extraConfig: { directAppUserRemoval: true, fullDeactivate: true },
         isActive: true,
         sortOrder: 9,
-        variableCode: "REMOVE_USER_FROM_APP",
-        variableLabel: "Hapus / Nonaktifkan User dari Aplikasi Langsung"
+        variableCode: "DELETE_USER_FROM_APPLICATION",
+        variableLabel: "Delete User from Application"
     }
 ];
 
@@ -228,8 +228,14 @@ export const resolveFollowUpActionCode = (rawCode?: string, recommendation?: str
     if (recNorm.includes("muta") || recNorm.includes("promo") || recNorm.includes("resign")) {
         return "DELETE_MUTATION_PROMOTION";
     }
-    if (codeNorm === "REVOKE" || recNorm.includes("langsung") || recNorm.includes("nonaktifkan")) {
-        return "REMOVE_USER_FROM_APP";
+    if (
+        codeNorm === "REMOVE_USER_FROM_APP"
+        || codeNorm === "REVOKE"
+        || recNorm.includes("from application")
+        || recNorm.includes("langsung")
+        || recNorm.includes("nonaktifkan")
+    ) {
+        return "DELETE_USER_FROM_APPLICATION";
     }
 
     return "OK_ACCORDING_TO_ASSIGNMENT";
@@ -287,7 +293,7 @@ export const validateUARItemForSubmit = (
     );
 
     if (spec.extraConfig.requiresTargetRole && !item.targetRoleName?.trim()) {
-        return `${item.user} (${item.role}): Role tujuan wajib diisi untuk Perubahan Role.`;
+        return `${item.user} (${item.role}): Role tujuan wajib diisi untuk Role Modification.`;
     }
 
     if (needsBa && !item.supportingDocRef?.trim()) {
@@ -295,7 +301,7 @@ export const validateUARItemForSubmit = (
     }
 
     if (spec.extraConfig.requiresNde && !campaignNde.trim() && !item.supportingDocRef?.toUpperCase().includes("NDE")) {
-        return `${item.user} (${item.role}): Pengecualian Khusus wajib mencantumkan nomor NDE dan BA Exception.`;
+        return `${item.user} (${item.role}): Request Exception wajib mencantumkan nomor NDE dan BA Exception.`;
     }
 
     if (needsBa && spec.extraConfig.maxBaOneYear) {
@@ -339,7 +345,7 @@ export const readUARStore = (): UARStoreInterface => {
                                 : code === "OK_ACCORDING_TO_ASSIGNMENT"
                                     ? "USER_ACTIVE"
                                     : "USER_REVIEW";
-                            const actionType: UARItemActionType = code === "REMOVE_USER_FROM_APP"
+                            const actionType: UARItemActionType = code === "DELETE_USER_FROM_APPLICATION"
                                 ? "DEACTIVATE_APP_USER"
                                 : it.actionType === "DEACTIVATE_APP_USER" || it.actionType === "ACTIVATE_APP_USER"
                                     ? it.actionType
@@ -440,7 +446,7 @@ export const populateItemsFromUAM = (applicationId: string, liveRoles?: Role[]):
                 : inactive90d
                     ? "DELETE_INACTIVE_90_DAYS"
                     : isInactiveStatus
-                        ? "REMOVE_USER_FROM_APP"
+                        ? "DELETE_USER_FROM_APPLICATION"
                         : "OK_ACCORDING_TO_ASSIGNMENT";
             const spec: GeneralVariableLoVInterface | undefined = getFollowUpActionSpec(actionCode);
             const criteria: string = hasPositionChange
@@ -452,7 +458,7 @@ export const populateItemsFromUAM = (applicationId: string, liveRoles?: Role[]):
                         : "Sesuai baseline UAM";
 
             items.push({
-                actionType: actionCode === "REMOVE_USER_FROM_APP" ? "DEACTIVATE_APP_USER" : "CERTIFY",
+                actionType: actionCode === "DELETE_USER_FROM_APPLICATION" ? "DEACTIVATE_APP_USER" : "CERTIFY",
                 appAccessStatus: user.status,
                 comment: "",
                 createdDate: user.createdDate,
@@ -469,7 +475,7 @@ export const populateItemsFromUAM = (applicationId: string, liveRoles?: Role[]):
                 nik: user.nik,
                 position: `${user.positionName} (${user.positionCode})`,
                 previousPosition: user.previousPositionName || "—",
-                recommendation: spec ? spec.variableLabel : "Tetap Aktif Sesuai Penugasan",
+                recommendation: spec ? spec.variableLabel : "OK according to assignment",
                 role: roleName,
                 roleId,
                 status: "Draft",
@@ -499,6 +505,165 @@ export const requestStatus = (request: ReviewRequestInterface): ItemStatus => {
     }
 
     return "Draft";
+};
+
+export interface UARActorContextInterface {
+    role: "DRAFTER_UAR" | "BPO";
+    step: number;
+}
+
+/**
+ * Active-Holder Editing rule (item level):
+ * - Approved items are always read-only.
+ * - Step 0 (Draft or Returned to Drafter): editable only by Drafter UAR.
+ * - Step k (1..N, Pending or Returned to BPO k): editable only by BPO on step k.
+ */
+export const canEditUARItem = (
+    item: AccessItemInterface | undefined,
+    actor: UARActorContextInterface | undefined
+): boolean => {
+    if (!item || !actor || item.status === "Approved") {
+        return false;
+    }
+    if (item.currentBpoStep === 0) {
+        return actor.role === "DRAFTER_UAR" && (item.status === "Draft" || item.status === "Returned");
+    }
+
+    return (
+        actor.role === "BPO"
+        && actor.step === item.currentBpoStep
+        && (item.status === "Pending" || item.status === "Returned")
+    );
+};
+
+/**
+ * Active-Holder Editing rule (campaign/request level):
+ * - Approved campaigns are always read-only.
+ * - Empty campaign (before populate) is editable only by Drafter UAR.
+ * - Otherwise true if at least one review item is at the actor's active step.
+ */
+export const canEditUARRequest = (
+    request: ReviewRequestInterface | undefined,
+    actor: UARActorContextInterface | undefined
+): boolean => {
+    if (!request || !actor || requestStatus(request) === "Approved") {
+        return false;
+    }
+    if (request.items.length === 0) {
+        return actor.role === "DRAFTER_UAR";
+    }
+
+    return request.items.some((item: AccessItemInterface): boolean => canEditUARItem(item, actor));
+};
+
+export interface UARItemRevisionDiffInterface {
+    itemIds: string[];
+    summary: string;
+}
+
+/**
+ * Computes human-readable diffs for editable UAR items modified by the active holder.
+ */
+export const diffUARItems = (
+    baselineItems: AccessItemInterface[],
+    currentItems: AccessItemInterface[],
+    actor: UARActorContextInterface | undefined
+): UARItemRevisionDiffInterface | null => {
+    if (!actor) {
+        return null;
+    }
+    const baselineById: Map<string, AccessItemInterface> = new Map(
+        baselineItems.map((entry: AccessItemInterface): [ string, AccessItemInterface ] => [ entry.id, entry ])
+    );
+    const changedIds: string[] = [];
+    const descriptions: string[] = [];
+
+    for (const current of currentItems) {
+        if (!canEditUARItem(current, actor)) {
+            continue;
+        }
+        const before: AccessItemInterface | undefined = baselineById.get(current.id);
+
+        if (!before) {
+            continue;
+        }
+        const beforeCode: string = resolveFollowUpActionCode(before.followUpActionCode, before.recommendation);
+        const afterCode: string = resolveFollowUpActionCode(current.followUpActionCode, current.recommendation);
+        const actionChanged: boolean = beforeCode !== afterCode;
+        const detailsChanged: boolean =
+            (before.justification || "").trim() !== (current.justification || "").trim()
+            || (before.targetRoleName || "").trim() !== (current.targetRoleName || "").trim()
+            || (before.supportingDocRef || "").trim() !== (current.supportingDocRef || "").trim()
+            || (before.supportingDocValidUntil || "").trim() !== (current.supportingDocValidUntil || "").trim();
+
+        if (!actionChanged && !detailsChanged) {
+            continue;
+        }
+        changedIds.push(current.id);
+        const beforeLabel: string = getFollowUpActionSpec(beforeCode)?.variableLabel || beforeCode;
+        const afterLabel: string = getFollowUpActionSpec(afterCode)?.variableLabel || afterCode;
+
+        if (actionChanged) {
+            descriptions.push(
+                `${current.user} (${current.role}): ${beforeLabel} → ${afterLabel}${
+                    detailsChanged ? " (+ detail diperbarui)" : ""
+                }`
+            );
+        } else {
+            descriptions.push(`${current.user} (${current.role}): keterangan/dokumen diperbarui`);
+        }
+    }
+
+    if (changedIds.length === 0) {
+        return null;
+    }
+
+    return {
+        itemIds: changedIds,
+        summary: descriptions.join("; ")
+    };
+};
+
+export interface UARRevisionLogParamsInterface {
+    actorName: string;
+    actorRole: "DRAFTER_UAR" | "BPO";
+    actorStep: number;
+}
+
+/**
+ * Appends a revision audit entry to campaign.history when the active holder modifies review items.
+ */
+export const appendUARRevisionLog = (
+    campaign: ReviewRequestInterface,
+    baselineItems: AccessItemInterface[],
+    params: UARRevisionLogParamsInterface
+): ReviewRequestInterface => {
+    const diff: UARItemRevisionDiffInterface | null = diffUARItems(baselineItems, campaign.items, {
+        role: params.actorRole,
+        step: params.actorStep
+    });
+
+    if (!diff) {
+        return campaign;
+    }
+    const now: string = new Date().toISOString();
+    const event: HistoryInterface = {
+        action: params.actorRole === "BPO"
+            ? `Revisi Item UAR (BPO ${params.actorStep})`
+            : "Revisi Item UAR (Drafter UAR)",
+        actor: params.actorName,
+        actorRole: params.actorRole,
+        itemIds: diff.itemIds,
+        remarks: diff.summary,
+        stepOrder: params.actorStep,
+        time: now
+    };
+
+    return {
+        ...campaign,
+        history: [ ...campaign.history, event ],
+        updatedAt: now
+    };
 };
 
 export interface UARActionParamsInterface {

@@ -22,7 +22,7 @@
 - **Aturan Bisnis:**
   1. Jalur **UAM** (1 **Drafter UAM** + urutan sekuensial `AO 1..N`, minimal 1 AO) dan jalur **UAR** (1 **Drafter UAR** + urutan sekuensial `BPO 1..N`, minimal 1 BPO) dapat dikonfigurasi secara independen pada suatu aplikasi.
   2. Seluruh user yang dipilih wajib merupakan user valid WSO2IS SCIM2 (`/scim2/Users`, bukan ID placeholder `demo-*`).
-  3. Admin dapat menyisipkan step (`+`), menghapus step (`×`, minimal tersisa 1 step jika jalur aktif), dan menggeser urutan step (`← Geser kiri` / `Geser kanan →`).
+  3. Admin dapat menyisipkan step (`+`), menghapus step (`×`, minimal tersisa 1 step jika jalur aktif), dan menggeser urutan step (`← Geser kiri` / `Geser kanan →`). Tampilan konfigurasi dijaga ringkas tanpa teks banner ringkasan *"Alur persetujuan: Drafter → ..."*.
   4. Identifier internal `#tab=application-pic`, `data-componentid="application-pic"`, dan `picStorageKey` wajib dijaga selama masa transisi menuju backend API.
 - **Acceptance Criteria:**
   - [ ] Admin dapat mengonfigurasi jalur UAM saja, UAR saja, atau keduanya pada satu aplikasi.
@@ -98,27 +98,36 @@
 - **Acceptance Criteria:**
   - [x] `<Alert severity="info">` tampil untuk mode `QUARTERLY` maupun `MONTHLY` bila belum ada tiket UAM pada periode kalender berjalan, dan otomatis hilang setelah tiket dibuat.
 
-#### `FRS-M3-03`: Tampilan Awal Detail Aplikasi = Tabel History UAM & Form Matriks Boolean `Position × Role` *(sebelumnya FR-04)*
+#### `FRS-M3-03`: Tampilan Awal Detail Aplikasi = Tabel History UAM, Sticky Matriks `Position × Role`, & Visibilitas Diff Persisten *(sebelumnya FR-04)*
 - **Aturan Bisnis:**
   1. **Tampilan Awal Detail Aplikasi UAM (History-First):** Saat pengguna mengklik sebuah aplikasi pada halaman UAM, tampilan pertama **hanya menampilkan Tabel History UAM** (`Request`, `Periode`, `SLA Pelaporan` tgl 15 bulan N+1, `Tahap Approval`, `Status`, dan aksi *Lihat Detail*) beserta tombol **"Buat Request UAM"** (dan `<Alert severity="info">` bila periode berjalan belum diajukan). **Tabel Matriks `Position × Role` tidak dirender pada halaman awal detail aplikasi.**
-  2. **Form Buat Request UAM Sederhana & Matriks Boolean `Position × Role`:** Ketika pengguna mengklik **"Buat Request UAM"** atau membuka **Detail Request UAM**, sistem menampilkan field **Nama Request** (tanpa input jenis siklus, memo perbandingan, maupun referensi dokumen SoD) dan **Tabel Matriks X-Y RBAC** dengan sumbu Y = `Position` (`userCount` *read-only*) dan sumbu X = Application Roles live dari WSO2IS (`useGetApplication` + `useGetRolesList`), menggunakan **Checkbox** (`GRANT` = `Ditambahkan`, `REVOKE` = `Dicabut`).
+  2. **Sticky Kolom `Position` Minimalis & Horizontal Scroll:** Pada tabel Matriks `Position × Role` (baik pada form *Buat Request* maupun *Detail Request*), kolom paling kiri (**`Position`**) beserta header-nya bersifat **sticky (`position: sticky; left: 0`)** dengan latar solid dan `z-index` tepat di dalam container `overflow-x: auto`, dan **hanya menampilkan nama Position** (`position.name`, tanpa jumlah user maupun kode/unit di bawahnya). Area sebelum tabel matriks dijaga bersih tanpa teks pengantar, tanpa chip `"Mode Edit Aktif"`, dan tanpa legenda perubahan.
+  3. **Badge Perubahan (`+ Ditambahkan` / `− Dicabut`) Persisten di Setiap Riwayat:**
+     - Setiap objek `UAMRequest` menyimpan **snapshot `baselineMatrix` yang *immutable*** (kondisi sebelum request dibuat) bersama **`matrix` usulan/terkini** dan `changeItems`.
+     - Sel yang berubah dibanding `baselineMatrix` selalu menampilkan warna latar kontras dan badge **`+ Ditambahkan`** (hijau) atau **`− Dicabut`** (merah), baik saat proses pengajuan maupun ketika membuka detail riwayat request berstatus `Draft`, `Pending`, `Returned`, hingga `Approved`.
+  4. **Form Buat Request UAM Sederhana:** Form hanya memuat **Nama Request** (tanpa input jenis siklus, memo perbandingan, maupun referensi dokumen SoD) dan **Tabel Matriks Boolean `Position × Role`** (sumbu X live dari WSO2IS Application Roles, sumbu Y nama `Position`).
 - **Acceptance Criteria:**
-  - [x] Mengklik aplikasi di UAM hanya menampilkan **Tabel History UAM** (tanpa Tabel Matriks maupun aksi aktivasi/deaktivasi user).
-  - [x] Form **Buat Request UAM** hanya memuat Nama Request & Tabel Matriks Boolean (`Checkbox`, `Ditambahkan`/`Dicabut`) tanpa input jenis siklus, memo perbandingan, maupun dokumen SoD.
-  - [x] Setiap tiket UAM mencatat periode berjalan & SLA tanggal 15 bulan N+1.
+  - [x] Mengklik aplikasi di UAM hanya menampilkan **Tabel History UAM** dalam 6 kolom ringkas (`Request`, `Periode`, `SLA Pelaporan`, `Tahap Approval`, `Status`, `Aksi`).
+  - [x] Kolom **`Position`** tetap menempel (*sticky*) saat tabel matriks di-scroll ke samping dan hanya menampilkan nama Position tanpa jumlah user maupun kode/unit.
+  - [x] Area sebelum tabel matriks bersih tanpa teks pengantar, tanpa label `"Mode Edit Aktif"`, dan tanpa legenda, sementara sel yang berubah tetap menampilkan badge `+ Ditambahkan` / `− Dicabut` pada seluruh status (`Draft`, `Pending`, `Returned`, `Approved`).
 
-#### `FRS-M3-04`: Workflow Pengajuan Matriks, Approval Berjenjang `AO 1..N`, Return Berjenjang & Handover IT Telin *(sebelumnya FRS-M3-05)*
+#### `FRS-M3-04`: Workflow Pengajuan Matriks, Active-Holder Editing (`Drafter` & `AO 1..N`), Return Berjenjang & Handover IT Telin *(sebelumnya FRS-M3-05)*
 - **Aturan Bisnis:**
-  1. **Alur Maju (Forward Approval):** `Draft (step 0)` → Drafter `SUBMIT` → `Pending (step 1: AO 1)` → `AO k APPROVE` → naik ke `step k + 1` → hingga `AO N APPROVE` → **`Approved` (Final)**.
-  2. **Alur Return Berjenjang (*Step-by-Step Return*):**
+  1. **Active-Holder Editing (Hak Edit Sesuai Pemegang Posisi Aktif):**
+     - **Step `0` (`Draft` atau `Returned` ke Drafter):** Hanya **Drafter UAM** yang dapat mencentang/menghapus centang sel matriks, menyimpan revisi matriks, dan melakukan `Submit` / `Resubmit` ke `AO 1`.
+     - **Step `k` (`Pending` atau `Returned` ke `AO k`, `1 ≤ k ≤ N`):** **`AO k` yang sedang memegang giliran aktif dapat mengedit langsung matriks `Position × Role`** bila diperlukan koreksi sebelum menekan `Approve` atau `Return`. Setiap perubahan matriks dicatat sebagai entri audit **`Revisi Matriks (AO k)`** pada `uam_approval_logs` (baik melalui tombol *Simpan Perubahan Matriks* maupun otomatis tercatat saat menekan *Approve*/*Return*), sementara `baselineMatrix` tetap *immutable*.
+     - **Read-Only:** Jika peran aktif **bukan** pemegang step tiket saat ini atau status tiket sudah **`Approved`**, seluruh checkbox matriks bersifat *disabled* (`Mode Lihat`).
+  2. **Alur Maju (Forward Approval):** `Draft (step 0)` → Drafter `SUBMIT` → `Pending (step 1: AO 1)` → `AO k APPROVE` → naik ke `step k + 1` → hingga `AO N APPROVE` → **`Approved` (Final)**.
+  3. **Alur Return Berjenjang (*Step-by-Step Return*):**
      - Aksi `RETURN` **wajib menyertakan `remarks`** dan **tidak langsung melompat ke Drafter**.
      - Jika `current_step_order > 1` (misal di **`AO 2`**): aksi `RETURN` mengubah status menjadi **`Returned`**, menurunkan `current_step_order = current_step_order - 1` (**kembali ke `AO 1`**), serta mencatat `returned_from_step = 2` dan `returned_to_step = 1` pada tiket & `uam_approval_logs`.
-     - Pada posisi `Returned` di **`AO 1`**, `AO 1` dapat meninjau catatan `AO 2`, lalu memilih: (a) **Teruskan kembali ke `AO 2`** (`APPROVE` / `RESUBMIT`, `status = Pending`, `current_step_order = 2`), atau (b) **Return lebih lanjut ke `Drafter UAM`** (`RETURN` + remarks wajib, `current_step_order = 0`, `returned_from_step = 1`, `returned_to_step = 0`).
+     - Pada posisi `Returned` di **`AO 1`**, `AO 1` dapat meninjau catatan `AO 2` (dan mengoreksi matriks bila perlu), lalu memilih: (a) **Teruskan kembali ke `AO 2`** (`APPROVE`, `status = Pending`, `current_step_order = 2`), atau (b) **Return lebih lanjut ke `Drafter UAM`** (`RETURN` + remarks wajib, `current_step_order = 0`, `returned_from_step = 1`, `returned_to_step = 0`).
      - Jika `current_step_order == 1` (`AO 1` melakukan `RETURN`): tiket kembali ke **`Drafter UAM` (`current_step_order = 0`)** untuk direvisi dan diajukan ulang (`RESUBMIT` ke `AO 1`).
-  3. **Handover Manual IT Telin:** Setelah **`Approved`**, baseline matriks `position_role_matrix` diperbarui dan laporan hasil akhir diekspor untuk eksekusi manual oleh tim IT Telin.
+  4. **Handover Manual IT Telin:** Setelah **`Approved`**, baseline matriks aplikasi (`position_role_matrix`) diperbarui mengikuti `matrix` akhir (tanpa menimpa `baselineMatrix` historis pada tiket tersebut) dan laporan hasil akhir diekspor untuk eksekusi manual tim IT Telin.
 - **Acceptance Criteria:**
-  - [x] Return oleh `AO 2` memindahkan tiket ke inbox `AO 1` (`current_step_order = 1`, `returned_from_step = 2`, `returned_to_step = 1`), bukan langsung ke Drafter UAM.
-  - [x] Return oleh `AO 1` memindahkan tiket ke Drafter UAM (`current_step_order = 0`, `returned_from_step = 1`, `returned_to_step = 0`).
+  - [x] Pada step `0` (`Draft`/`Returned`), hanya Drafter UAM yang dapat mengedit matriks; pada step `k` (`Pending`/`Returned`), hanya `AO k` yang dapat mengedit matriks dan revisinya tercatat otomatis pada riwayat approval.
+  - [x] Non-pemegang giliran dan tiket berstatus `Approved` selalu tampil dalam mode *read-only*.
+  - [x] Return oleh `AO 2` memindahkan tiket ke inbox `AO 1` (`current_step_order = 1`, `returned_from_step = 2`, `returned_to_step = 1`), dan Return oleh `AO 1` memindahkan tiket ke Drafter UAM (`current_step_order = 0`).
   - [x] Return tanpa `remarks` ditolak di UI maupun API.
 
 ---
@@ -159,30 +168,35 @@
 #### `FRS-M4-05`: Granularitas 1 Baris per `User × Role`, 9 Opsi Dynamic LoV Tindak Lanjut UAR (API) & Approval `BPO 1..N` *(Referensi Bagian F)*
 - **Aturan Bisnis:**
   1. **Granularitas Tabel Review (`1 Baris = 1 Pasangan User × Role`):**
-     - Setiap baris pada tabel review UAR merepresentasikan kombinasi unik `(target_user_id, wso2_role_id)`. Jika seorang user memiliki $K$ role pada aplikasi tersebut, sistem merender tepat **$K$ baris terpisah** untuk user tersebut sehingga Drafter UAR & BPO dapat memilih tindak lanjut berbeda per role (misal *Hapus Role Spesifik* pada 1 role dan *Tetap Aktif Sesuai Penugasan* pada role lainnya).
+     - Setiap baris pada tabel review UAR merepresentasikan kombinasi unik `(target_user_id, wso2_role_id)`. Jika seorang user memiliki $K$ role pada aplikasi tersebut, sistem merender tepat **$K$ baris terpisah** untuk user tersebut sehingga Drafter UAR & BPO dapat memilih tindak lanjut berbeda per role (misal *Delete Role* pada 1 role dan *OK according to assignment* pada role lainnya).
   2. **Pembagian Status User:**
      - Seluruh baris item diklasifikasikan menjadi **`User Active`** atau **`User Review`**. Untuk `User Review` yang memilih **`OK_ACCORDING_TO_ASSIGNMENT`** atau **`REQUEST_EXCEPTION`**, wajib melampirkan Berita Acara (BA) dengan masa berlaku maksimal 1 tahun.
   3. **9 Opsi Dynamic *List of Value* (LoV) Tindak Lanjut UAR dari API (`M_GENERAL_VARIABLE`):**
      - Daftar opsi tindak lanjut UAR **tidak di-*hardcode* di frontend**, melainkan dimuat dinamis melalui endpoint **`GET /api/uam-uar/v1/variables?entityGroup=UAR_FOLLOW_UP_ACTION&activeOnly=true`** dari tabel general variable **`m_general_variable`**.
-     - Memuat **9 opsi lengkap** (8 opsi dari Bagian F.4 poin `a`–`h` + 1 opsi hapus/nonaktifkan user dari aplikasi langsung), dengan label bersih tanpa prefix kode bab:
-       1. **`OK_ACCORDING_TO_ASSIGNMENT`** — *Tetap Aktif Sesuai Penugasan* (wajib BA Penugasan ≤ 1 thn untuk `User Review`)
-       2. **`ROLE_MODIFICATION`** — *Perubahan Role* (wajib Role Tujuan + BA Perubahan Role)
-       3. **`REQUEST_EXCEPTION`** — *Pengecualian Khusus (Exception)* (wajib NDE + BA Exception ≤ 1 thn)
-       4. **`DELETE_ROLE`** — *Hapus Role Spesifik*
-       5. **`DELETE_RETIREMENT`** — *Hapus karena Pensiun*
-       6. **`DELETE_INACTIVE_90_DAYS`** — *Hapus karena Tidak Login > 90 Hari*
-       7. **`DELETE_MISMATCH_UAM`** — *Hapus karena Tidak Sesuai UAM*
-       8. **`DELETE_MUTATION_PROMOTION`** — *Hapus karena Mutasi / Promosi / Resign*
-       9. **`REMOVE_USER_FROM_APP`** — *Hapus / Nonaktifkan User dari Aplikasi Langsung* (`action_type = DEACTIVATE_APP_USER`, `Position` & `Role` tetap utuh)
+     - Memuat **9 opsi resmi berbahasa Inggris** (8 opsi dari Bagian F.4 + 1 opsi hapus/nonaktifkan user dari aplikasi langsung), dengan label bersih tanpa prefix kode bab:
+       1. **`OK_ACCORDING_TO_ASSIGNMENT`** — *OK according to assignment* (wajib BA Penugasan ≤ 1 thn untuk `User Review`)
+       2. **`ROLE_MODIFICATION`** — *Role Modification* (wajib Role Tujuan + BA)
+       3. **`REQUEST_EXCEPTION`** — *Request Exception* (wajib NDE + BA Exception ≤ 1 thn)
+       4. **`DELETE_ROLE`** — *Delete Role*
+       5. **`DELETE_RETIREMENT`** — *Delete due to retirement*
+       6. **`DELETE_INACTIVE_90_DAYS`** — *Delete for not logging in > 90 days*
+       7. **`DELETE_MISMATCH_UAM`** — *Delete because it doesn't match UAM*
+       8. **`DELETE_MUTATION_PROMOTION`** — *Delete due to mutation and/or promotion*
+       9. **`DELETE_USER_FROM_APPLICATION`** — *Delete User from Application* (`action_type = DEACTIVATE_APP_USER`, `Position` & `Role` tetap utuh)
      - Metadata aturan validasi per aksi (`requiresBa`, `requiresBaForUserReview`, `maxBaOneYear`, `requiresTargetRole`, `requiresNde`, `fullDeactivate`, `directAppUserRemoval`) disimpan di kolom **`extra_config` (`JSONB`)** pada `m_general_variable`.
   4. **SLA Pelaporan & Batas Workflow (`Approved`):** Campaign UAR mencatat SLA **tanggal 15 bulan N+1** dan berakhir pada status persetujuan akhir **`Approved`** oleh BPO sebagai dasar eksekusi manual tim IT Telin.
-  5. **Alur Maju & Return Berjenjang per Item (`BPO N → BPO (N-1) → ... → BPO 1 → Drafter UAR`):**
+  5. **Alur Maju, Return Berjenjang & Hak Edit Active-Holder (`BPO N → BPO (N-1) → ... → BPO 1 → Drafter UAR`):**
+     - **Hak Edit Active-Holder (`canEditUARItem` / `canEditUARRequest`):**
+       - **Step `0` (`Draft` atau `Returned` ke Drafter):** Hanya **Drafter UAR** yang dapat mengubah 9 opsi Tindak Lanjut UAR, dokumen pendukung/role tujuan, justifikasi, menggunakan *bulk action*, menyimpan revisi, dan menekan **Submit ke BPO 1**.
+       - **Step `k` (`Pending` atau `Returned` ke `BPO k`):** **`BPO k`** pemegang giliran aktif dapat langsung mengedit item review (ubah 9 opsi Tindak Lanjut UAR, dokumen pendukung/role tujuan, justifikasi, dan *bulk action*). Validasi BA ≤ 1 tahun, Role Tujuan (`Role Modification`), dan NDE (`Request Exception`) tetap ditegakkan saat `APPROVE`; seluruh revisi otomatis dicatat sebagai `Revisi Item UAR (BPO k)` pada riwayat saat Simpan Revisi, `APPROVE`, maupun `RETURN`.
+       - **Read-Only:** Aktor non-pemegang step aktif maupun item/campaign berstatus **`Approved`** bersifat sepenuhnya *read-only* (tanpa chip/banner teks status mode tambahan di atas tabel).
      - Aksi `RETURN` atas subset `itemIds[]` **wajib menyertakan `remarks`** dan mundur tepat satu tingkat (`current_bpo_step - 1`), mencatat `returned_from_step` & `returned_to_step`.
      - Final approver tidak memiliki user akses aktif pada aplikasi terkait.
 - **Acceptance Criteria:**
   - [x] User dengan $K$ role tampil sebagai $K$ baris terpisah `(user, role)` pada tabel review UAR.
   - [x] Dropdown Tindak Lanjut UAR memuat **9 opsi** dari struktur LoV `entity_group = 'UAR_FOLLOW_UP_ACTION'` (Fase 1 seed lokal selaras kontrak API; Fase 2 live fetch `GET /api/uam-uar/v1/variables`).
-  - [x] Validasi form/API menolak `ROLE_MODIFICATION` tanpa role tujuan + BA, `REQUEST_EXCEPTION` tanpa NDE + BA ≤ 1 tahun, serta `OK_ACCORDING_TO_ASSIGNMENT` bagi `USER_REVIEW` tanpa BA ≤ 1 tahun.
+  - [x] Validasi form/API menolak `ROLE_MODIFICATION` tanpa role tujuan + BA, `REQUEST_EXCEPTION` tanpa NDE + BA ≤ 1 tahun, serta `OK_ACCORDING_TO_ASSIGNMENT` bagi `USER_REVIEW` tanpa BA ≤ 1 tahun (baik saat `SUBMIT` maupun `APPROVE`).
+  - [x] Active-Holder Editing UAR berjalan penuh: `Drafter UAR` mengedit pada step `0`, `BPO k` aktif dapat langsung mengedit item & *bulk action* pada step `k` dengan pencatatan `Revisi Item UAR (BPO k)` di riwayat saat Simpan/Approve/Return, sementara non-pemegang step dan status `Approved` terkunci *read-only*.
   - [x] Return item oleh `BPO 2` mengembalikan item ke `BPO 1` (`step - 1`), dan Return oleh `BPO 1` mengembalikan item ke `Drafter UAR`.
   - [x] Alur UAR berhenti pada status **`Approved`** (tanpa tahap pasca-approval tambahan) sebagai dasar eksekusi manual tim IT Telin.
 
@@ -569,15 +583,15 @@ erDiagram
 
 | entity_group | variable_code | variable_label | sort_order | extra_config (`JSONB`) | is_active |
 | :--- | :--- | :--- | :-: | :--- | :-: |
-| **`UAR_FOLLOW_UP_ACTION`** | `OK_ACCORDING_TO_ASSIGNMENT` | Tetap Aktif Sesuai Penugasan | 1 | `{"requiresBaForUserReview":true,"maxBaOneYear":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `ROLE_MODIFICATION` | Perubahan Role | 2 | `{"requiresTargetRole":true,"requiresBa":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `REQUEST_EXCEPTION` | Pengecualian Khusus (Exception) | 3 | `{"requiresBa":true,"maxBaOneYear":true,"requiresNde":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_ROLE` | Hapus Role Spesifik | 4 | `{"fullDeactivate":false}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_RETIREMENT` | Hapus karena Pensiun | 5 | `{"fullDeactivate":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_INACTIVE_90_DAYS` | Hapus karena Tidak Login > 90 Hari | 6 | `{"fullDeactivate":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_MISMATCH_UAM` | Hapus karena Tidak Sesuai UAM | 7 | `{"fullDeactivate":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_MUTATION_PROMOTION` | Hapus karena Mutasi / Promosi / Resign | 8 | `{"fullDeactivate":true}` | `true` |
-| **`UAR_FOLLOW_UP_ACTION`** | `REMOVE_USER_FROM_APP` | Hapus / Nonaktifkan User dari Aplikasi Langsung | 9 | `{"fullDeactivate":true,"directAppUserRemoval":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `OK_ACCORDING_TO_ASSIGNMENT` | OK according to assignment | 1 | `{"requiresBaForUserReview":true,"maxBaOneYear":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `ROLE_MODIFICATION` | Role Modification | 2 | `{"requiresTargetRole":true,"requiresBa":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `REQUEST_EXCEPTION` | Request Exception | 3 | `{"requiresBa":true,"maxBaOneYear":true,"requiresNde":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_ROLE` | Delete Role | 4 | `{"fullDeactivate":false}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_RETIREMENT` | Delete due to retirement | 5 | `{"fullDeactivate":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_INACTIVE_90_DAYS` | Delete for not logging in > 90 days | 6 | `{"fullDeactivate":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_MISMATCH_UAM` | Delete because it doesn't match UAM | 7 | `{"fullDeactivate":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_MUTATION_PROMOTION` | Delete due to mutation and/or promotion | 8 | `{"fullDeactivate":true}` | `true` |
+| **`UAR_FOLLOW_UP_ACTION`** | `DELETE_USER_FROM_APPLICATION` | Delete User from Application | 9 | `{"fullDeactivate":true,"directAppUserRemoval":true}` | `true` |
 | **`SYSTEM_SLA_CONFIG`** | `REPORTING_DAY_OF_NEXT_MONTH` | Tanggal SLA Pelaporan Bulan N+1 | 1 | `{"dayOfMonth":15,"timezone":"Asia/Jakarta"}` | `true` |
 | **`APP_PERIOD_TYPE`** | `QUARTERLY` | Quarterly (Triwulanan) | 1 | `{"defaultFor":"UAM"}` | `true` |
 | **`APP_PERIOD_TYPE`** | `MONTHLY` | Monthly (Bulanan) | 2 | `{"defaultFor":"UAR"}` | `true` |
@@ -671,7 +685,7 @@ erDiagram
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :-: | :-: | :-: |
 | uari-1a | uar-01 | u-wso2-901234 | Viewer | ACTIVE | USER_ACTIVE | `OK_ACCORDING_TO_ASSIGNMENT` | CERTIFY | Approved | 2 | `null` | `null` |
 | uari-1b | uar-01 | u-wso2-901234 | Editor | ACTIVE | USER_ACTIVE | `DELETE_ROLE` | CERTIFY | Approved | 2 | `null` | `null` |
-| uari-2 | uar-01 | u-wso2-901567 | Editor | ACTIVE | USER_REVIEW | `REMOVE_USER_FROM_APP` | DEACTIVATE_APP_USER | Returned | **1** | **2** | **1** |
+| uari-2 | uar-01 | u-wso2-901567 | Editor | ACTIVE | USER_REVIEW | `DELETE_USER_FROM_APPLICATION` | DEACTIVATE_APP_USER | Returned | **1** | **2** | **1** |
 | uari-3 | uar-01 | u-wso2-901888 | Approver | ACTIVE | USER_REVIEW | `ROLE_MODIFICATION` | CERTIFY | Returned | **0** | **1** | **0** |
 
 ##### 18. `uar_approval_logs` — *[New Table — Skenario Return Berjenjang `BPO 2 → BPO 1 → Drafter UAR`]*

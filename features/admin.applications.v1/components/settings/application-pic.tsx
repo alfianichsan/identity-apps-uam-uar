@@ -291,14 +291,6 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
         );
     };
 
-    const flowLabel = (steps: ApprovalStep[], role: string): string =>
-        steps
-            .map(
-                (step: ApprovalStep, index: number): string =>
-                    `${role} ${index + 1}: ${picUserLabel(step.userId, draft.users)}`
-            )
-            .join(" → ");
-
     const renderApprovalLayout = (
         drafter: PositionKey,
         key: StepsKey,
@@ -520,10 +512,7 @@ const ApplicationPIC: FunctionComponent<ApplicationPICProps> = ({
                     </Box>
                 </Box>
             </Box>
-            <Typography variant="body2" sx={{ mt: 2 }}>
-                Alur persetujuan: Drafter → {flowLabel(draft[key], role)} → Approved
-            </Typography>
-            <Box sx={{ mt: 1 }}>
+            <Box sx={{ mt: 2 }}>
                 <Hint compact>
                     Drafter tidak dapat merangkap sebagai {role}, dan setiap tahap persetujuan wajib diisi pengguna yang
                     berbeda.

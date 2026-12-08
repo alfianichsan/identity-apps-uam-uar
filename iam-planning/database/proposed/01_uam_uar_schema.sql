@@ -764,7 +764,7 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'OK_ACCORDING_TO_ASSIGNMENT',
-        'Tetap Aktif Sesuai Penugasan',
+        'OK according to assignment',
         'User tetap aktif sesuai penugasan (wajib BA Penugasan maks. 1 tahun untuk User Review).',
         1,
         '{"requiresBaForUserReview": true, "maxBaOneYear": true}'::jsonb,
@@ -773,8 +773,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'ROLE_MODIFICATION',
-        'Perubahan Role',
-        'Modifikasi role user sesuai jabatan terbaru (wajib role tujuan dan BA Perubahan Role).',
+        'Role Modification',
+        'Perubahan/penyesuaian role user (wajib mencantumkan role tujuan dan Berita Acara).',
         2,
         '{"requiresTargetRole": true, "requiresBa": true}'::jsonb,
         TRUE, 'system', 'system'
@@ -782,8 +782,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'REQUEST_EXCEPTION',
-        'Pengecualian Khusus (Exception)',
-        'Pengecualian khusus dengan NDE dan BA Exception (masa berlaku maks. 1 tahun).',
+        'Request Exception',
+        'Pengecualian khusus (dilengkapi NDE pengajuan dan Berita Acara Exception maks. 1 tahun).',
         3,
         '{"requiresBa": true, "maxBaOneYear": true, "requiresNde": true}'::jsonb,
         TRUE, 'system', 'system'
@@ -791,8 +791,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'DELETE_ROLE',
-        'Hapus Role Spesifik',
-        'Hapus role spesifik tertentu tanpa menghapus akun user pada aplikasi.',
+        'Delete Role',
+        'Menghapus role spesifik tertentu tanpa menghapus user sepenuhnya dari aplikasi.',
         4,
         '{"fullDeactivate": false}'::jsonb,
         TRUE, 'system', 'system'
@@ -800,8 +800,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'DELETE_RETIREMENT',
-        'Hapus karena Pensiun',
-        'Hapus seluruh role/akses user karena pensiun.',
+        'Delete due to retirement',
+        'Menghapus akses user dari aplikasi karena pensiun.',
         5,
         '{"fullDeactivate": true}'::jsonb,
         TRUE, 'system', 'system'
@@ -809,8 +809,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'DELETE_INACTIVE_90_DAYS',
-        'Hapus karena Tidak Login > 90 Hari',
-        'Hapus seluruh role/akses user karena tidak pernah login lebih dari 90 hari.',
+        'Delete for not logging in > 90 days',
+        'Menghapus akses user karena tidak login lebih dari 90 hari.',
         6,
         '{"fullDeactivate": true}'::jsonb,
         TRUE, 'system', 'system'
@@ -818,8 +818,8 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'DELETE_MISMATCH_UAM',
-        'Hapus karena Tidak Sesuai UAM',
-        'Hapus seluruh role/akses user karena tidak sesuai dengan matriks UAM.',
+        'Delete because it doesn''t match UAM',
+        'Menghapus akses user karena jabatan/role tidak sesuai matriks UAM.',
         7,
         '{"fullDeactivate": true}'::jsonb,
         TRUE, 'system', 'system'
@@ -827,17 +827,17 @@ VALUES
     (
         'UAR_FOLLOW_UP_ACTION',
         'DELETE_MUTATION_PROMOTION',
-        'Hapus karena Mutasi / Promosi / Resign',
-        'Hapus seluruh role/akses user karena mutasi, promosi, atau resign.',
+        'Delete due to mutation and/or promotion',
+        'Menghapus akses user karena mutasi, promosi, atau resign.',
         8,
         '{"fullDeactivate": true}'::jsonb,
         TRUE, 'system', 'system'
     ),
     (
         'UAR_FOLLOW_UP_ACTION',
-        'REMOVE_USER_FROM_APP',
-        'Hapus / Nonaktifkan User dari Aplikasi Langsung',
-        'Nonaktifkan atau hapus akses user pada aplikasi secara langsung tanpa mengubah Position maupun Role.',
+        'DELETE_USER_FROM_APPLICATION',
+        'Delete User from Application',
+        'Menghapus/menonaktifkan akses user dari aplikasi secara langsung tanpa mengubah Position maupun Role.',
         9,
         '{"fullDeactivate": true, "directAppUserRemoval": true}'::jsonb,
         TRUE, 'system', 'system'
