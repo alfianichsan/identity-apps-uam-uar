@@ -15,7 +15,7 @@
 | **Target Runtime Server** | `wso2is-7.3.1-IAM` (Embedded Tomcat `9.0.113`, CXF `3.5.11`, OpenJDK `21.0.11`) |
 | **Database & JNDI** | PostgreSQL `16.14` — database `shared_db` via `jdbc/IAM_UAM_UAR_DB` (fallback `jdbc/SHARED_DB`) |
 | **Auth Mechanism** | WSO2IS `AuthenticationValve` (`Authorization: Bearer <token>` / Basic Auth dev) + `ActorContextResolver` |
-| **Task Terakhir Ter-deploy** | **`P2-03`** (Fondasi Auth/JNDI + Domain 0 Variables + Domain 1 Application PIC) |
+| **Task Terakhir Ter-deploy** | **`P2-04`** (Fondasi Auth/JNDI + Domain 0 Variables + Domain 1 PIC + Domain 2 UAM) |
 | **Last Updated** | `2026-12-08` |
 
 ---
@@ -42,6 +42,14 @@
 | 5 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#getPic` | `application_pic_config`, `pic_approval_steps` | `P2-03` | **LIVE** |
 | 6 | Domain 1 — Application PIC | `PUT` | `/api/uam-uar/v1/applications/{applicationId}/pic` | `ApplicationPicResource#putPic` | `application_pic_config`, `pic_approval_steps`, `pic_config_audit_logs` | `P2-03` | **LIVE** |
 | 7 | Domain 1 — Application PIC | `GET` | `/api/uam-uar/v1/applications/{applicationId}/pic/history` | `ApplicationPicResource#getHistory` | `pic_config_audit_logs`, `application_pic_config` | `P2-03` | **LIVE** |
+| 8 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/positions` | `UamResource#listPositions` | `public.hr_user` (`position_short_name`) | `P2-04` | **LIVE** |
+| 9 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | `ApplicationUamResource#getMatrix` | `position_role_matrix`, `public.hr_user` | `P2-04` | **LIVE** |
+| 10 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests` | `UamResource#listRequests` | `uam_request`, `pic_approval_steps` | `P2-04` | **LIVE** |
+| 11 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests` | `UamResource#createRequest` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
+| 12 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#getRequestDetail` | `uam_request`, `uam_request_items`, `uam_approval_logs` | `P2-04` | **LIVE** |
+| 13 | Domain 2 — UAM | `PATCH` | `/api/uam-uar/v1/uam/requests/{requestId}` | `UamResource#patchRequestMatrix` | `uam_request`, `uam_request_items`, `uam_approval_logs` (`REVISE`) | `P2-04` | **LIVE** |
+| 14 | Domain 2 — UAM | `POST` | `/api/uam-uar/v1/uam/requests/{requestId}/actions` | `UamResource#performAction` | `uam_request`, `uam_request_items`, `uam_approval_logs`, `position_role_matrix` | `P2-04` | **LIVE** |
+| 15 | Domain 2 — UAM | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}/export` | `UamResource#exportCsv` | `uam_request`, `uam_request_items` | `P2-04` | **LIVE** |
 
 ---
 
@@ -266,12 +274,75 @@
 
 ---
 
+### 4.8. `GET /api/uam-uar/v1/uam/positions`
+- **Fungsi:** Mengembalikan daftar master unik `Position` dari tabel existing `public.hr_user` (`SELECT DISTINCT TRIM(position_short_name) ... ORDER BY position_short_name ASC`, 602 nilai unik di `shared_db`) dengan filter opsional `?search=` (case-insensitive) & `?limit=`.
+- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#listPositions`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/uam/positions?search=CASH"
+  ```
+
+---
+
+### 4.9. `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix`
+- **Fungsi:** Mengembalikan matriks boolean aktif (`positionShortName × roleId`) menggabungkan `DISTINCT TRIM(hr_user.position_short_name)` dengan `position_role_matrix` (`is_active = TRUE`), mendukung `?search=`.
+- **Handler:** [`ApplicationUamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/ApplicationUamResource.java) → `UamService#getMatrix`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/applications/<APPLICATION_ID>/uam/matrix?search=CASH"
+  ```
+
+---
+
+### 4.10. `GET /api/uam-uar/v1/uam/requests` & `POST /api/uam-uar/v1/uam/requests`
+- **Fungsi:**
+  - `GET`: Daftar tiket UAM paginated (`applicationId`, `status`, `requestType`, `mineOnly`, `search`, `page`, `limit`).
+  - `POST`: Membuat tiket UAM baru (`Draft` step `0` atau `submitImmediately: true` → `Pending` step `1`) oleh `drafter_uam_user_id` (`403` bila bukan Drafter UAM), otomatis menghitung SLA tanggal 15 bulan N+1, menyimpan `uam_request_items`, dan mencatat log awal (`SAVE_DRAFT` / `SUBMIT`).
+- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#listRequests` / `createRequest`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -X POST -u admin:admin -H "Content-Type: application/json" \
+    -d '{"applicationId":"<APP_ID>","name":"Review Matriks Q4 2026","reviewYear":"2026","reviewPeriod":"Q4","submitImmediately":false,"items":[{"positionShortName":"ADMIN CASH MANAGEMENT","roleId":"role-editor","roleNameSnapshot":"Editor","granted":true}]}' \
+    "https://localhost:9443/api/uam-uar/v1/uam/requests"
+  ```
+
+---
+
+### 4.11. `GET /api/uam-uar/v1/uam/requests/{requestId}` & `PATCH /api/uam-uar/v1/uam/requests/{requestId}`
+- **Fungsi:**
+  - `GET`: Mengambil detail tiket UAM beserta `canEditMatrix` (Active-Holder), `allowedActions`, `items[]`, dan `history[]`.
+  - `PATCH`: **Active-Holder Editing** — mengizinkan `Drafter UAM` (step `0`, `Draft`/`Returned`) atau `AO k` aktif (step `k`, `Pending`/`Returned`) memperbarui `matrixUpdates[]` secara atomik dan mencatat entri `action = 'REVISE'` di `uam_approval_logs`; menolak non-pemegang step atau tiket `Approved` dengan **`403 Forbidden`**.
+- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#getRequestDetail` / `patchMatrix`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -X PATCH -u admin:admin -H "Content-Type: application/json" \
+    -d '{"matrixUpdates":[{"positionShortName":"ACCOUNT MGR","roleId":"role-viewer","roleNameSnapshot":"Viewer","granted":true}],"remarks":"Revisi matriks"}' \
+    "https://localhost:9443/api/uam-uar/v1/uam/requests/<REQUEST_UUID>"
+  ```
+
+---
+
+### 4.12. `POST /api/uam-uar/v1/uam/requests/{requestId}/actions` & `GET /api/uam-uar/v1/uam/requests/{requestId}/export`
+- **Fungsi:**
+  - `POST .../actions`: Menjalankan transisi `SUBMIT` / `RESUBMIT` / `APPROVE` / `RETURN` (wajib `remarks`, mundur berjenjang `step - 1`) dengan dukungan opsional `matrixUpdates[]` (auto-log `'REVISE'` sebelum transisi). Saat **Final `APPROVE`** (`step == totalSteps`), otomatis mempromosikan perubahan `GRANT`/`REVOKE` ke baseline `position_role_matrix` dan mengisi `approved_at`.
+  - `GET .../export`: Mengunduh CSV UTF-8 BOM (`Content-Type: text/csv; charset=UTF-8`) dengan sanitasi anti CSV injection untuk handover manual tim IT Telin.
+- **Handler:** [`UamResource.java`](../../backend/uam-uar-api/src/main/java/id/telin/iam/uamuar/resource/UamResource.java) → `UamService#performAction` / `exportCsv`
+- **Verifikasi `curl`:**
+  ```bash
+  curl -sk -X POST -u admin:admin -H "Content-Type: application/json" \
+    -d '{"action":"SUBMIT","remarks":"Siap ditinjau AO 1"}' \
+    "https://localhost:9443/api/uam-uar/v1/uam/requests/<REQUEST_UUID>/actions"
+
+  curl -sk -u admin:admin "https://localhost:9443/api/uam-uar/v1/uam/requests/<REQUEST_UUID>/export"
+  ```
+
+---
+
 ## 5. Antrean API Berikutnya (`Upcoming Planned Domains`)
 
 Seluruh domain di bawah ini mengacu pada kontrak [api-specification-uam-uar.md](../02-requirements/api-specification-uam-uar.md) dan **wajib ditambahkan ke Section 3 & 4 dokumen ini** segera setelah masing-masing task di-deploy ke `wso2is-7.3.1-IAM`:
 
 | Task ID | Domain | Daftar Endpoint Terencana | Tabel DB Utama | Status |
 | :---: | :--- | :--- | :--- | :---: |
-| **`P2-04`** | **Domain 2 — User Access Management (UAM)** | `GET /applications/{applicationId}/uam/matrix`, `GET/POST /uam/requests`, `GET/PATCH /uam/requests/{requestId}`, `POST /uam/requests/{requestId}/actions` (Active-Holder `matrixUpdates[]` + `'REVISE'` + Return `step - 1`), `GET /uam/requests/{requestId}/export` | `position_role_matrix`, `uam_request`, `uam_request_items`, `uam_approval_logs`, `hr_user` | Planned |
 | **`P2-05`** | **Domain 3 — User Access Review (UAR)** | `GET /applications/{applicationId}/users`, `GET/POST /uar/campaigns`, `GET/PATCH /uar/campaigns/{campaignId}/items` (9 LoV + Active-Holder Editing), `POST /uar/campaigns/{campaignId}/actions` (`itemUpdates[]` + `'REVISE'` + Return `step - 1`) | `uar_campaign`, `uar_review_item`, `uar_approval_logs`, `user_application_status_logs`, `iam_user_application_access`, `hr_user`, `m_general_variable` | Planned |
 | **`P2-06`** | **Domain 4 & 5 — Executive Summary & Audit Logs** | `GET /dashboard/summary`, `GET /dashboard/applications`, `GET /audit-logs` | Agregasi seluruh tabel UAM/UAR + PIC + logs | Planned |

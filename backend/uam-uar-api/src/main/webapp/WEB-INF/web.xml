@@ -18,7 +18,9 @@
             <param-value>
                 id.telin.iam.uamuar.resource.HealthResource,
                 id.telin.iam.uamuar.resource.VariablesResource,
-                id.telin.iam.uamuar.resource.ApplicationPicResource
+                id.telin.iam.uamuar.resource.ApplicationPicResource,
+                id.telin.iam.uamuar.resource.ApplicationUamResource,
+                id.telin.iam.uamuar.resource.UamResource
             </param-value>
         </init-param>
         <init-param>

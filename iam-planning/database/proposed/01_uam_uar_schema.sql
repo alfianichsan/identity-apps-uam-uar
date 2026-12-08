@@ -14,8 +14,8 @@
 --      public.hr_entra_user_mapping, public.hr_entra_sync_job,
 --      public.iam_user_application_access, public.position_group_mapping,
 --      public.position_group_mapping_history) are REUSED as-is without modification:
---        - public.hr_user.position_code              -> logical ref for Position (Y-axis)
---        - public.iam_user_application_access        -> live Direct User <-> App switch (FR-06)
+--        - public.hr_user.position_short_name        -> master distinct Position (Y-axis)
+--        - public.iam_user_application_access        -> live Direct User <-> App switch (FRS-M4-04)
 --   3. Workflow Scope: UAM and UAR run up to final 'Approved' status as the handover
 --      authorization basis for manual execution by IT Telin (no auto-provisioning).
 --
@@ -133,15 +133,15 @@ COMMENT ON COLUMN application_pic_config.uar_period_type IS
 
 -- -----------------------------------------------------------------------------
 -- 3. POSITION_ROLE_MATRIX
---    Baseline mapping between HR Position (public.hr_user.position_code, Y-axis)
+--    Baseline mapping between distinct HR Position (public.hr_user.position_short_name, Y-axis)
 --    and Application Role (role_id, X-axis) per application (FRS-M3-03).
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS position_role_matrix (
     id                     UUID         NOT NULL DEFAULT gen_random_uuid(),
     tenant_domain          VARCHAR(128) NOT NULL DEFAULT 'carbon.super',
     application_id         VARCHAR(64)  NOT NULL,
-    position_code          VARCHAR(64)  NOT NULL,
-    position_name_snapshot VARCHAR(255) NOT NULL,
+    position_short_name    VARCHAR(255) NOT NULL,
+    position_code          VARCHAR(64)  NULL,
     unit_name_snapshot     VARCHAR(255) NULL,
     role_id                VARCHAR(64)  NOT NULL,
     role_name_snapshot     VARCHAR(255) NOT NULL,
@@ -154,13 +154,15 @@ CREATE TABLE IF NOT EXISTS position_role_matrix (
     CONSTRAINT pk_position_role_matrix
         PRIMARY KEY (id),
     CONSTRAINT uq_position_role_matrix_mapping
-        UNIQUE (tenant_domain, application_id, position_code, role_id)
+        UNIQUE (tenant_domain, application_id, position_short_name, role_id),
+    CONSTRAINT chk_position_role_matrix_position_non_empty
+        CHECK (LENGTH(TRIM(position_short_name)) > 0)
 );
 
 COMMENT ON TABLE position_role_matrix IS
-    'Baseline pemetaan resmi Jabatan (public.hr_user.position_code) ke Role Aplikasi untuk Tabel Matriks X-Y UAM (FRS-M3-03) dan validasi UAR.';
-COMMENT ON COLUMN position_role_matrix.position_code IS
-    'Referensi logis ke public.hr_user.position_code dan public.position_group_mapping.position_code.';
+    'Baseline pemetaan resmi Jabatan unik (SELECT DISTINCT TRIM(position_short_name) FROM public.hr_user) ke Role Aplikasi untuk Tabel Matriks X-Y UAM (FRS-M3-03) dan validasi UAR.';
+COMMENT ON COLUMN position_role_matrix.position_short_name IS
+    'Referensi logis ke nilai unik TRIM(public.hr_user.position_short_name) sebagai sumbu Y Matriks UAM.';
 COMMENT ON COLUMN position_role_matrix.role_id IS
     'Referensi logis ke Application Role ID (/scim2/v2/Roles).';
 
@@ -304,8 +306,8 @@ CREATE TABLE IF NOT EXISTS uam_request_items (
     id                  UUID         NOT NULL DEFAULT gen_random_uuid(),
     uam_request_id      UUID         NOT NULL,
     item_type           VARCHAR(30)  NOT NULL,
+    position_short_name VARCHAR(255) NULL,
     position_code       VARCHAR(64)  NULL,
-    position_name       VARCHAR(255) NULL,
     target_user_id      VARCHAR(64)  NULL,
     role_id             VARCHAR(64)  NOT NULL,
     role_name_snapshot  VARCHAR(255) NULL,
@@ -330,7 +332,8 @@ CREATE TABLE IF NOT EXISTS uam_request_items (
         CHECK (
             (
                 item_type = 'MATRIX_CELL'
-                AND position_code IS NOT NULL
+                AND position_short_name IS NOT NULL
+                AND LENGTH(TRIM(position_short_name)) > 0
                 AND change_action IN ('GRANT', 'REVOKE', 'SNAPSHOT')
             )
             OR (
@@ -653,8 +656,8 @@ CREATE INDEX IF NOT EXISTS idx_app_pic_config_drafter_uar
 -- 3. position_role_matrix
 CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_tenant_app_active
     ON position_role_matrix (tenant_domain, application_id, is_active);
-CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_position_code
-    ON position_role_matrix (position_code);
+CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_position_short_name
+    ON position_role_matrix (position_short_name);
 CREATE INDEX IF NOT EXISTS idx_pos_role_matrix_role_id
     ON position_role_matrix (role_id);
 
@@ -693,12 +696,12 @@ CREATE INDEX IF NOT EXISTS idx_uam_request_items_target_user_id
     ON uam_request_items (target_user_id) WHERE target_user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_uam_request_items_role_id
     ON uam_request_items (role_id);
-CREATE INDEX IF NOT EXISTS idx_uam_request_items_position_code
-    ON uam_request_items (position_code) WHERE position_code IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_uam_request_items_position_short_name
+    ON uam_request_items (position_short_name) WHERE position_short_name IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_uam_request_items_type_action
     ON uam_request_items (uam_request_id, item_type, change_action);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_uam_request_items_matrix_cell
-    ON uam_request_items (uam_request_id, position_code, role_id)
+    ON uam_request_items (uam_request_id, position_short_name, role_id)
     WHERE item_type = 'MATRIX_CELL';
 
 -- 8. uam_approval_logs

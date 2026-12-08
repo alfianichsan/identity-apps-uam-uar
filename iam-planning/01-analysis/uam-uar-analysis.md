@@ -177,7 +177,7 @@ sequenceDiagram
 
 ### 3.2. Flow 2: Siklus End-to-End UAM (Filter → Tabel History UAM → Form/Detail Matriks X-Y → AO 1..N → Handover IT Telin)
 
-> **Pola UI Halaman Detail Aplikasi UAM:** Ketika pengguna memilih sebuah aplikasi di menu UAM, tampilan pertama yang muncul **hanya Tabel History UAM** (riwayat pengajuan per periode, SLA tanggal 15 bulan N+1, tahap approval, serta status). **Tabel Matriks Boolean `Position × Role`** hanya tampil di dalam form **Buat Request UAM** dan **Detail Request UAM**.
+> **Pola UI Halaman Detail Aplikasi UAM:** Ketika pengguna memilih sebuah aplikasi di menu UAM, tampilan pertama yang muncul **hanya Tabel History UAM** (riwayat pengajuan per periode, SLA tanggal 15 bulan N+1, tahap approval, serta status). **Tabel Matriks Boolean `Position × Role`** (dengan sumbu Y master unik `SELECT DISTINCT TRIM(position_short_name) FROM public.hr_user`, input **Search Position** real-time, warna header seragam, dan kolom `Position` *sticky* di kiri) hanya tampil di dalam form **Buat Request UAM** dan **Detail Request UAM**.
 
 #### Flowchart — Flow 2 (UAM)
 

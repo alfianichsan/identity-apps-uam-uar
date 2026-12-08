@@ -321,7 +321,8 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 
 | Method | Endpoint | Keperluan Utama | Halaman Konsumen |
 | :---: | :--- | :--- | :--- |
-| `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks boolean aktif `Position × Role` (`granted: true/false`) beserta metadata `userCount` per Position. | `console/uam` |
+| `GET` | `/api/uam-uar/v1/uam/positions` | Mengambil daftar master unik `positionShortName` dari `public.hr_user` (`SELECT DISTINCT TRIM(position_short_name) ... ORDER BY position_short_name ASC`) dengan dukungan filter `?search=`. | `console/uam` |
+| `GET` | `/api/uam-uar/v1/applications/{applicationId}/uam/matrix` | Mengambil matriks boolean aktif `Position × Role` (`granted: true/false`) berbasis `DISTINCT hr_user.position_short_name` dan role aplikasi WSO2IS. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests` | Mengambil daftar tiket/request UAM dengan filter aplikasi, status, tipe (`MATRIX_REVIEW`, `ACCESS_CHANGE`), dan peran user login. | `console/uam` |
 | `POST` | `/api/uam-uar/v1/uam/requests` | Membuat tiket UAM baru (`Draft` atau langsung `Pending` ke AO Step 1) untuk perubahan Matriks `Position × Role`. | `console/uam` |
 | `GET` | `/api/uam-uar/v1/uam/requests/{requestId}` | Mengambil detail tiket UAM (snapshot `baselineMatrix` immutable vs `matrix`, diff `GRANT`/`REVOKE`, `canEditMatrix`, progres AO, dan riwayat approval). | `console/uam` |
@@ -331,10 +332,19 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
 
 #### Rincian Endpoint Domain 2
 
-##### 2.1. `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix`
-- **Keperluan API:** Membangun matriks silang RBAC **boolean** (`Granted` / `Not Granted`) antara `Position` (`public.hr_user` / `position_role_matrix`) dan `Role` resmi aplikasi dari WSO2IS (`GET /api/server/v1/applications/{id}` + `/scim2/v2|v3/Roles`), disertai metadata *read-only* `userCount` per Position. Dipanggil oleh Drafter UAM atau AO saat membuka detail aplikasi atau membuat pengajuan baru. Menggantikan `deriveBooleanMatrix()` atas `localStorage` di `apps/console/src/pages/uam/model.ts`.
-- **Tabel Database Terkait:** `position_role_matrix`, `public.hr_user` *(+ live read WSO2IS Application & Roles API)*.
-- **Contoh Response (`200 OK`):**
+##### 2.1. `GET /api/uam-uar/v1/uam/positions` & `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix`
+- **Keperluan API:**
+  - `GET /api/uam-uar/v1/uam/positions?search=...`: Mengembalikan daftar master unik `Position` langsung dari tabel existing `public.hr_user` menggunakan query resmi:
+    ```sql
+    SELECT DISTINCT TRIM(position_short_name) AS position_short_name
+    FROM hr_user
+    WHERE position_short_name IS NOT NULL
+      AND TRIM(position_short_name) <> ''
+    ORDER BY position_short_name ASC;
+    ```
+  - `GET /api/uam-uar/v1/applications/{applicationId}/uam/matrix`: Membangun matriks silang RBAC **boolean** (`Granted` / `Not Granted`) antara `Position` (`DISTINCT TRIM(public.hr_user.position_short_name)` / `position_role_matrix`) dan `Role` resmi aplikasi dari WSO2IS (`GET /api/server/v1/applications/{id}` + `/scim2/v2|v3/Roles`).
+- **Tabel Database Terkait:** `position_role_matrix`, `public.hr_user` (`position_short_name`) *(+ live read WSO2IS Application & Roles API)*.
+- **Contoh Response (`200 OK` — `uam/matrix`):**
 ```json
 {
   "applicationId": "a1b2c3d4-app-01",
@@ -344,7 +354,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   ],
   "rows": [
     {
-      "position": { "id": "POS-101", "name": "Finance Analyst", "unit": "Finance", "userCount": 12 },
+      "position": { "id": "ADMIN CASH MANAGEMENT", "positionShortName": "ADMIN CASH MANAGEMENT" },
       "grants": { "role-uuid-1": true, "role-uuid-2": false }
     }
   ]
@@ -392,8 +402,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "items": [
     {
       "itemType": "MATRIX_CELL",
-      "positionCode": "POS-101",
-      "positionName": "Finance Analyst",
+      "positionShortName": "ADMIN CASH MANAGEMENT",
       "roleId": "role-uuid-2",
       "roleNameSnapshot": "Editor",
       "changeAction": "GRANT",
@@ -433,14 +442,12 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
     {
       "id": "item-uam-1",
       "itemType": "MATRIX_CELL",
-      "positionId": "POS-101",
-      "positionName": "Finance Analyst",
+      "positionShortName": "ADMIN CASH MANAGEMENT",
       "roleId": "role-uuid-2",
       "roleNameSnapshot": "Editor",
       "changeAction": "GRANT",
       "baselineGranted": false,
-      "proposedGranted": true
-      "userCountSnapshot": 12,
+      "proposedGranted": true,
       "executionStatus": "NOT_STARTED"
     }
   ],
@@ -474,7 +481,7 @@ Seluruh endpoint baru menggunakan prefix standar **`/api/uam-uar/v1`** (diimplem
   "remarks": "Menyesuaikan role Editor pada POS-101 sebelum diteruskan ke AO 2.",
   "matrixUpdates": [
     {
-      "positionCode": "POS-101",
+      "positionShortName": "ADMIN CASH MANAGEMENT",
       "roleId": "role-uuid-2",
       "granted": false
     }

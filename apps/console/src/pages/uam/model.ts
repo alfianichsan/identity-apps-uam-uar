@@ -6,8 +6,25 @@ export interface Role {
 export interface Position {
     id: string;
     name: string;
+    /** Distinct master label from public.hr_user.position_short_name (Y-axis of UAM matrix). */
+    positionShortName: string;
     unit?: string;
 }
+
+export const getPositionDisplayName = (position: Position): string =>
+    (position.positionShortName || position.name || position.id).trim();
+
+export const filterPositionsBySearch = (positions: Position[], query: string): Position[] => {
+    const normalized: string = query.trim().toLowerCase();
+
+    if (!normalized) {
+        return positions;
+    }
+
+    return positions.filter((position: Position): boolean =>
+        getPositionDisplayName(position).toLowerCase().includes(normalized)
+    );
+};
 
 export type MatrixMapping = Record<string, Record<string, boolean>>;
 export type MatrixDiffStatus = "UNCHANGED" | "GRANTED" | "REVOKED";
@@ -100,9 +117,24 @@ export const UAM_STORAGE_KEY: string = "wso2-console:uam-state:v1";
 const LEGACY_DUMMY_ROLE_IDS: Set<string> = new Set([ "viewer", "editor", "approver" ]);
 
 export const DEFAULT_UAM_POSITIONS: Position[] = [
-    { id: "POS-101", name: "Finance Analyst", unit: "Corporate Finance" },
-    { id: "POS-102", name: "Finance Supervisor", unit: "Corporate Finance" },
-    { id: "POS-205", name: "Operations Supervisor", unit: "Service Operations" }
+    {
+        id: "POS-101",
+        name: "ADMIN CASH MANAGEMENT",
+        positionShortName: "ADMIN CASH MANAGEMENT",
+        unit: "Corporate Finance"
+    },
+    {
+        id: "POS-102",
+        name: "ACCOUNT MGR",
+        positionShortName: "ACCOUNT MGR",
+        unit: "Corporate Finance"
+    },
+    {
+        id: "POS-205",
+        name: "ADMIN CARRIER ENTERPRISE III",
+        positionShortName: "ADMIN CARRIER ENTERPRISE III",
+        unit: "Service Operations"
+    }
 ];
 
 const sanitizeCsvCell = (value: string): string => {
@@ -190,7 +222,7 @@ export const computeMatrixChanges = (
                 changes.push({
                     action: diff === "GRANTED" ? "GRANT" : "REVOKE",
                     positionId: position.id,
-                    positionName: position.name,
+                    positionName: getPositionDisplayName(position),
                     roleId: role.id,
                     roleName: role.name
                 });
@@ -325,11 +357,16 @@ export const readUAMStore = (): UAMStoreInterface => {
                 appUsers,
                 applicationId: typeof obj.applicationId === "string" ? obj.applicationId : appId,
                 matrix: normalizeMatrix(obj.matrix ?? obj.matrixCounts),
-                positions: rawPositions.map((pos: Position): Position => ({
-                    id: pos.id,
-                    name: pos.name,
-                    unit: pos.unit
-                })),
+                positions: rawPositions.map((pos: Position): Position => {
+                    const shortName: string = getPositionDisplayName(pos);
+
+                    return {
+                        id: pos.id,
+                        name: shortName,
+                        positionShortName: shortName,
+                        unit: pos.unit
+                    };
+                }),
                 roles: Array.isArray(obj.roles) ? (obj.roles as Role[]) : []
             };
         }
@@ -358,9 +395,18 @@ export const readUAMStore = (): UAMStoreInterface => {
                     ? obj.slaDueDate
                     : computeSlaDueDate(reviewYear, reviewPeriod);
                 const roles: Role[] = Array.isArray(obj.roles) ? (obj.roles as Role[]) : [];
-                const positions: Position[] = Array.isArray(obj.positions)
-                    ? (obj.positions as Position[])
-                    : DEFAULT_UAM_POSITIONS;
+                const positions: Position[] = (
+                    Array.isArray(obj.positions) ? (obj.positions as Position[]) : DEFAULT_UAM_POSITIONS
+                ).map((pos: Position): Position => {
+                    const shortName: string = getPositionDisplayName(pos);
+
+                    return {
+                        id: pos.id,
+                        name: shortName,
+                        positionShortName: shortName,
+                        unit: pos.unit
+                    };
+                });
                 const changeItems: MatrixChangeItemInterface[] = computeMatrixChanges(
                     positions,
                     roles,
@@ -459,11 +505,16 @@ export const ensureAppBaseline = (
         ...existing,
         appUsers: nextAppUsers,
         matrix: nextMatrix,
-        positions: existing.positions.map((pos: Position): Position => ({
-            id: pos.id,
-            name: pos.name,
-            unit: pos.unit
-        })),
+        positions: existing.positions.map((pos: Position): Position => {
+            const shortName: string = getPositionDisplayName(pos);
+
+            return {
+                id: pos.id,
+                name: shortName,
+                positionShortName: shortName,
+                unit: pos.unit
+            };
+        }),
         roles: liveRoles
     };
 };
@@ -686,10 +737,9 @@ export const applyUAMAction = (request: UAMRequest, params: UAMActionParamsInter
 
 export const uamRequestCsv = (request: UAMRequest): string => {
     const rows: string[][] = [
-        [ "Position ID", "Position", ...request.roles.map((role: Role): string => role.name) ],
+        [ "Position", ...request.roles.map((role: Role): string => role.name) ],
         ...request.positions.map((position: Position): string[] => [
-            position.id,
-            position.name,
+            getPositionDisplayName(position),
             ...request.roles.map((role: Role): string => {
                 const granted: boolean = Boolean(request.matrix[position.id]?.[role.id]);
                 const diff: MatrixDiffStatus = getCellDiff(

@@ -248,7 +248,7 @@ Inspeksi langsung terhadap [shared_added_table.sql](../database/existing/shared_
 | :--- | :---: | :--- |
 | **Konfigurasi PIC + Validasi SoD Mutual Exclusion (`FRS-M1-01`, `FRS-M1-02`)** | Tidak | `application_pic_config`, `pic_approval_steps` (dengan **`UNIQUE (pic_config_id, workflow_type, approver_user_id)`** untuk mencegah duplikat approver antar step + validasi API mencegah irisan Drafter vs AO/BPO), dan `pic_config_audit_logs`. |
 | **Set Waktu Terpisah UAM & UAR (`FRS-M1-03`, `FRS-M3-02`, `FRS-M4-02`)** | Tidak | Kolom **`uam_period_type`** & **`uar_period_type`** (`'QUARTERLY' | 'MONTHLY'`) langsung pada **`application_pic_config`** — tanpa kolom `selected_quarter`/`selected_month`/`selected_periods`; periode aktif dihitung otomatis dari tanggal kalender berjalan. |
-| **Matriks X-Y `Position × Role` (`FRS-M3-03`)** | Parsial | Tabel **`position_role_matrix`** memetakan `(tenant_domain, application_id, position_code, role_id)`. |
+| **Matriks X-Y `Position × Role` (`FRS-M3-03`)** | Parsial | Tabel **`position_role_matrix`** memetakan `(tenant_domain, application_id, position_short_name, role_id)` dengan sumber sumbu Y dari `SELECT DISTINCT TRIM(position_short_name) FROM public.hr_user WHERE position_short_name IS NOT NULL AND TRIM(position_short_name) <> '' ORDER BY position_short_name ASC`. |
 | **Direct User-App Activation/Deactivation & History (`FRS-M4-04`, di UAR)** | Parsial (`iam_user_application_access` menyimpan switch live) | Reuse `public.iam_user_application_access` + tabel **`user_application_status_logs`** (ref `uar_campaign_id`) + kolom `action_type` (`CERTIFY`, `DEACTIVATE_APP_USER`, `ACTIVATE_APP_USER`), `effective_date`, dan `reason` pada **`uar_review_item`** (tanpa mengubah `Position` & `Role`). |
 | **Dynamic List of Value (LoV) Tindak Lanjut UAR & Konfigurasi Umum (`FRS-M4-05`)** | Tidak | Tabel serbaguna **`m_general_variable`** dengan kolom pengelompokan **`entity_group`** (misal `'UAR_FOLLOW_UP_ACTION'`, `'APP_PERIOD_TYPE'`, `'SYSTEM_SLA_CONFIG'`), `variable_code`, `variable_label`, `description`, `sort_order`, `extra_config` (`JSONB`), dan `is_active` sehingga API dapat mengembalikan LoV dinamis tanpa *hardcode* di frontend. |
 | **Hierarchical Return Tracking `step - 1` (`FRS-M3-04`, `FRS-M4-05`)** | Tidak | Kolom **`returned_from_step`** & **`returned_to_step`** pada `uam_request`, `uam_approval_logs`, `uar_review_item`, dan `uar_approval_logs` (dengan DB `CHECK`: bila `action = 'RETURN'`, maka `returned_from_step >= 1 AND returned_to_step = returned_from_step - 1`). |
@@ -288,8 +288,9 @@ erDiagram
         int8 id PK "EXISTING"
         text nik UK "Nomor Induk Karyawan"
         text employee_name "Nama Karyawan"
-        text position_code "Sumbu Y Matriks UAM"
-        text position_long_name "Nama Jabatan"
+        text position_code "Kode Jabatan HRIS"
+        text position_short_name "Master DISTINCT Sumbu Y Matriks UAM"
+        text position_long_name "Nama Jabatan Lengkap"
         date position_effective_date "Deteksi Mutasi/Promosi"
         date retirement_date "Deteksi Pensiun"
     }
@@ -372,7 +373,8 @@ erDiagram
         uuid id PK "NEW - FRS-M3-03"
         varchar tenant_domain "Tenant"
         varchar application_id "Ref APPLICATION_REF"
-        varchar position_code "Ref HR_USER.position_code"
+        varchar position_short_name "Ref DISTINCT HR_USER.position_short_name"
+        varchar position_code "Opsional kode HRIS"
         varchar role_id "Ref ROLE_REF"
         boolean is_active "Boolean Granted(true)/Not Granted(false)"
     }
@@ -398,7 +400,8 @@ erDiagram
         uuid id PK "NEW - FRS-M3-03"
         uuid uam_request_id FK "Ref UAM_REQUEST"
         varchar item_type "MATRIX_CELL, USER_ROLE_CHANGE"
-        varchar position_code "Ref HR_USER.position_code"
+        varchar position_short_name "Ref DISTINCT HR_USER.position_short_name"
+        varchar position_code "Opsional kode HRIS"
         varchar target_user_id "Opsional Ref USER_REF"
         varchar role_id "Ref ROLE_REF"
         varchar change_action "GRANT, REVOKE, MODIFY, SNAPSHOT"
@@ -496,7 +499,7 @@ erDiagram
     APPLICATION_REF ||--o| APPLICATION_PIC_CONFIG : "application_id"
     APPLICATION_REF ||--o{ ROLE_REF : "audience"
     APPLICATION_REF ||--o{ POSITION_ROLE_MATRIX : "application_id"
-    HR_USER ||--o{ POSITION_ROLE_MATRIX : "position_code"
+    HR_USER ||--o{ POSITION_ROLE_MATRIX : "position_short_name"
     ROLE_REF ||--o{ POSITION_ROLE_MATRIX : "role_id"
 
     APPLICATION_PIC_CONFIG ||--|{ PIC_APPROVAL_STEPS : "AO 1..N & BPO 1..N (SoD)"
@@ -627,13 +630,13 @@ erDiagram
 | log-p1 | cfg-001 | u-admin-01 | `{"uamPeriodType":"QUARTERLY","uarPeriodType":"QUARTERLY"}` | `{"uamPeriodType":"MONTHLY","uarPeriodType":"QUARTERLY"}` | 2026-12-01T08:30:00Z |
 
 ##### 11. `position_role_matrix` — *[New Table — FRS-M3-03]*
-- **Kegunaan:** Baseline Matriks X-Y boolean (`Granted` = `is_active = true` / `Not Granted` = `false`) antara `Position (hr_user.position_code)` × `Role (WSO2IS Application Role)` per aplikasi.
+- **Kegunaan:** Baseline Matriks X-Y boolean (`Granted` = `is_active = true` / `Not Granted` = `false`) antara master **`Position`** (`SELECT DISTINCT TRIM(position_short_name) FROM public.hr_user WHERE position_short_name IS NOT NULL AND TRIM(position_short_name) <> '' ORDER BY position_short_name ASC`) × **`Role`** per aplikasi.
 - **Contoh Data:**
 
-| id | application_id | position_code | position_name_snapshot | role_id | role_name_snapshot | is_active |
-| :--- | :--- | :--- | :--- | :--- | :--- | :-: |
-| mtx-01 | app-juliet-01 | POS-101 | Finance Analyst | role-juliet-viewer | Viewer | true |
-| mtx-02 | app-juliet-01 | POS-101 | Finance Analyst | role-juliet-editor | Editor | true |
+| id | application_id | position_short_name | role_id | role_name_snapshot | is_active |
+| :--- | :--- | :--- | :--- | :--- | :-: |
+| mtx-01 | app-juliet-01 | ADMIN CASH MANAGEMENT | role-juliet-viewer | Viewer | true |
+| mtx-02 | app-juliet-01 | ADMIN CASH MANAGEMENT | role-juliet-editor | Editor | true |
 
 ##### 12. `uam_request` — *[New Table — FRS-M3-04 Return Berjenjang]*
 - **Kegunaan:** Header tiket UAM (`MATRIX_REVIEW`, `ACCESS_CHANGE`) dengan kolom pelacakan step aktif & return berjenjang (`current_step_order`, `returned_from_step`, `returned_to_step`).
@@ -644,12 +647,12 @@ erDiagram
 | uam-01 | UAM-2026-12-001 | MATRIX_REVIEW | 2026 | 12 | Approved | 2 | 2 | `null` | `null` | 1 |
 
 ##### 13. `uam_request_items` — *[New Table — FRS-M3-03]*
-- **Kegunaan:** Detail item perubahan matriks UAM (`MATRIX_CELL` dengan aksi `GRANT` / `REVOKE` untuk perubahan centang boolean, atau `USER_ROLE_CHANGE`). *(Aksi `DEACTIVATE_APP_USER` / `ACTIVATE_APP_USER` berada pada `uar_review_item` di modul UAR).*
+- **Kegunaan:** Detail item perubahan matriks UAM (`MATRIX_CELL` dengan aksi `GRANT` / `REVOKE` pada pasangan `(position_short_name, role_id)` untuk perubahan centang boolean, atau `USER_ROLE_CHANGE`). *(Aksi `DEACTIVATE_APP_USER` / `ACTIVATE_APP_USER` berada pada `uar_review_item` di modul UAR).*
 - **Contoh Data:**
 
-| id | uam_request_id | item_type | position_code | target_user_id | role_id | change_action | reason |
+| id | uam_request_id | item_type | position_short_name | target_user_id | role_id | change_action | reason |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| uami-1 | uam-01 | MATRIX_CELL | POS-101 | `null` | role-juliet-editor | GRANT | Penambahan hak akses Editor untuk Finance Analyst |
+| uami-1 | uam-01 | MATRIX_CELL | ADMIN CASH MANAGEMENT | `null` | role-juliet-editor | GRANT | Penambahan hak akses Editor untuk ADMIN CASH MANAGEMENT |
 
 ##### 14. `uam_approval_logs` — *[New Table — Skenario Return Berjenjang `AO 2 → AO 1 → AO 2`]*
 - **Kegunaan:** Log audit immutable dengan pelacakan `step_order`, `returned_from_step`, `returned_to_step` (`CHECK: action <> 'RETURN' OR (returned_from_step = step_order AND returned_to_step = step_order - 1)`).

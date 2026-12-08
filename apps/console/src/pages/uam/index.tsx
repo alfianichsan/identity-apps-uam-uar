@@ -51,7 +51,9 @@ import {
     computeMatrixChanges,
     computeSlaDueDate,
     ensureAppBaseline,
+    filterPositionsBySearch,
     getCellDiff,
+    getPositionDisplayName,
     readUAMStore,
     uamRequestCsv,
     writeUAMStore
@@ -62,6 +64,7 @@ import {
     MatrixContainer,
     Panel,
     RoleMatrixCell,
+    RoleMatrixHeadCell,
     Row,
     StickyPositionBodyCell,
     StickyPositionHeadCell
@@ -102,6 +105,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
     const [requestName, setRequestName] = useState<string>("");
     const [draftMatrix, setDraftMatrix] = useState<MatrixMapping>({});
     const [editingMatrix, setEditingMatrix] = useState<MatrixMapping | null>(null);
+    const [positionSearch, setPositionSearch] = useState<string>("");
     const [remarks, setRemarks] = useState<string>("");
     const [notice, setNotice] = useState<string>("");
 
@@ -309,6 +313,7 @@ const UAMPage: FunctionComponent = (): ReactElement => {
 
         setRequestName(`Review Matriks ${selectedApp.name}${periodTag}`);
         setDraftMatrix(JSON.parse(JSON.stringify(baseline.matrix)) as MatrixMapping);
+        setPositionSearch("");
         setCreatingMatrix(true);
         setRequestId("");
         setNotice("");
@@ -519,95 +524,141 @@ const UAMPage: FunctionComponent = (): ReactElement => {
         editable: boolean,
         baselineMatrix?: MatrixMapping,
         onToggle?: (positionId: string, roleId: string) => void
-    ): ReactElement => (
-        <MatrixContainer data-componentid="uam-matrix-scroll-container">
-            <Table aria-label="Matriks Position x Role">
-                <TableHead>
-                    <TableRow>
-                        <StickyPositionHeadCell scope="col">Position</StickyPositionHeadCell>
-                        {roles.map(
-                            (role: Role): ReactElement => (
-                                <RoleMatrixCell key={role.id} align="center" scope="col">
-                                    {role.name}
-                                </RoleMatrixCell>
-                            )
-                        )}
-                    </TableRow>
-                </TableHead>
-                <TableBody>
-                    {positions.map(
-                        (position: Position): ReactElement => (
-                            <TableRow key={position.id}>
-                                <StickyPositionBodyCell component="th" scope="row">
-                                    <Typography fontWeight={600} noWrap>
-                                        {position.name}
-                                    </Typography>
-                                </StickyPositionBodyCell>
-                                {roles.map(
-                                    (role: Role): ReactElement => {
-                                        const granted: boolean = Boolean(matrix[position.id]?.[role.id]);
-                                        const diff: MatrixDiffStatus = baselineMatrix
-                                            ? getCellDiff(baselineMatrix, matrix, position.id, role.id)
-                                            : "UNCHANGED";
+    ): ReactElement => {
+        const visiblePositions: Position[] = filterPositionsBySearch(positions, positionSearch);
 
-                                        return (
-                                            <RoleMatrixCell
-                                                key={role.id}
-                                                align="center"
-                                                sx={
-                                                    diff === "GRANTED"
-                                                        ? { bgcolor: "rgba(46, 125, 50, 0.1)" }
-                                                        : diff === "REVOKED"
-                                                        ? { bgcolor: "rgba(211, 47, 47, 0.1)" }
-                                                        : undefined
-                                                }
-                                            >
-                                                <Box
-                                                    sx={{
-                                                        alignItems: "center",
-                                                        display: "inline-flex",
-                                                        flexDirection: "column",
-                                                        gap: 0.5
-                                                    }}
-                                                >
-                                                    <Checkbox
-                                                        checked={granted}
-                                                        disabled={!editable}
-                                                        color={
-                                                            diff === "GRANTED"
-                                                                ? "success"
-                                                                : diff === "REVOKED"
-                                                                ? "error"
-                                                                : "primary"
-                                                        }
-                                                        inputProps={{
-                                                            "aria-label": `${position.name} — ${role.name}`
-                                                        }}
-                                                        onChange={
-                                                            editable && onToggle
-                                                                ? (): void => onToggle(position.id, role.id)
-                                                                : undefined
-                                                        }
-                                                    />
-                                                    {diff !== "UNCHANGED" && (
-                                                        <Chip
-                                                            size="small"
-                                                            color={diff === "GRANTED" ? "success" : "error"}
-                                                            label={diff === "GRANTED" ? "+ Ditambahkan" : "− Dicabut"}
-                                                        />
-                                                    )}
-                                                </Box>
-                                            </RoleMatrixCell>
-                                        );
-                                    }
+        return (
+            <Box sx={{ maxWidth: "100%", minWidth: 0, width: "100%" }}>
+                <Box sx={{ maxWidth: 360, mb: 2 }}>
+                    <TextField
+                        fullWidth
+                        size="small"
+                        placeholder="Cari position..."
+                        inputProps={{ "aria-label": "Cari position" }}
+                        data-componentid="uam-matrix-position-search"
+                        value={positionSearch}
+                        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                            setPositionSearch(event.target.value)
+                        }
+                    />
+                </Box>
+                <MatrixContainer data-componentid="uam-matrix-scroll-container">
+                    <Table
+                        aria-label="Matriks Position x Role"
+                        sx={{ borderCollapse: "separate", borderSpacing: 0, minWidth: "100%", width: "max-content" }}
+                    >
+                        <TableHead>
+                            <TableRow>
+                                <StickyPositionHeadCell scope="col">Position</StickyPositionHeadCell>
+                                {roles.map(
+                                    (role: Role): ReactElement => (
+                                        <RoleMatrixHeadCell key={role.id} align="center" scope="col">
+                                            {role.name}
+                                        </RoleMatrixHeadCell>
+                                    )
                                 )}
                             </TableRow>
-                        )
-                    )}
-                </TableBody>
-            </Table>
-        </MatrixContainer>
-    );
+                        </TableHead>
+                        <TableBody>
+                            {visiblePositions.length === 0 ? (
+                                <TableRow>
+                                    <TableCell colSpan={roles.length + 1} align="center" sx={{ py: 4 }}>
+                                        <Typography variant="body2" color="text.secondary">
+                                            Tidak ada position yang cocok dengan pencarian &quot;{positionSearch.trim()}
+                                            &quot;.
+                                        </Typography>
+                                    </TableCell>
+                                </TableRow>
+                            ) : (
+                                visiblePositions.map(
+                                    (position: Position): ReactElement => {
+                                        const positionLabel: string = getPositionDisplayName(position);
+
+                                        return (
+                                            <TableRow key={position.id}>
+                                                <StickyPositionBodyCell component="th" scope="row">
+                                                    <Typography fontWeight={600} noWrap>
+                                                        {positionLabel}
+                                                    </Typography>
+                                                </StickyPositionBodyCell>
+                                                {roles.map(
+                                                    (role: Role): ReactElement => {
+                                                        const granted: boolean = Boolean(
+                                                            matrix[position.id]?.[role.id]
+                                                        );
+                                                        const diff: MatrixDiffStatus = baselineMatrix
+                                                            ? getCellDiff(baselineMatrix, matrix, position.id, role.id)
+                                                            : "UNCHANGED";
+
+                                                        return (
+                                                            <RoleMatrixCell
+                                                                key={role.id}
+                                                                align="center"
+                                                                sx={
+                                                                    diff === "GRANTED"
+                                                                        ? { bgcolor: "rgba(46, 125, 50, 0.1)" }
+                                                                        : diff === "REVOKED"
+                                                                        ? { bgcolor: "rgba(211, 47, 47, 0.1)" }
+                                                                        : undefined
+                                                                }
+                                                            >
+                                                                <Box
+                                                                    sx={{
+                                                                        alignItems: "center",
+                                                                        display: "inline-flex",
+                                                                        flexDirection: "column",
+                                                                        gap: 0.5
+                                                                    }}
+                                                                >
+                                                                    <Checkbox
+                                                                        checked={granted}
+                                                                        disabled={!editable}
+                                                                        color={
+                                                                            diff === "GRANTED"
+                                                                                ? "success"
+                                                                                : diff === "REVOKED"
+                                                                                ? "error"
+                                                                                : "primary"
+                                                                        }
+                                                                        inputProps={{
+                                                                            "aria-label": `${positionLabel} — ${role.name}`
+                                                                        }}
+                                                                        onChange={
+                                                                            editable && onToggle
+                                                                                ? (): void =>
+                                                                                      onToggle(position.id, role.id)
+                                                                                : undefined
+                                                                        }
+                                                                    />
+                                                                    {diff !== "UNCHANGED" && (
+                                                                        <Chip
+                                                                            size="small"
+                                                                            color={
+                                                                                diff === "GRANTED" ? "success" : "error"
+                                                                            }
+                                                                            label={
+                                                                                diff === "GRANTED"
+                                                                                    ? "+ Ditambahkan"
+                                                                                    : "− Dicabut"
+                                                                            }
+                                                                        />
+                                                                    )}
+                                                                </Box>
+                                                            </RoleMatrixCell>
+                                                        );
+                                                    }
+                                                )}
+                                            </TableRow>
+                                        );
+                                    }
+                                )
+                            )}
+                        </TableBody>
+                    </Table>
+                </MatrixContainer>
+            </Box>
+        );
+    };
 
     return (
         <Content data-componentid="uam-page">
